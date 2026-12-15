@@ -41,7 +41,7 @@ flowchart LR
 
 ### 配对试验
 
-适配自 [Zhang 等人，EMNLP 2025](https://aclanthology.org/2025.emnlp-main.1004/)。在同一条无检索短评上构造两组相同预算的候选。两组共享基础提示、增强提示和筛选规则。仅 `eaig_visual_evidence` 获得检索到的图像描述，`eaig_adapted` 无此输入。样本缺少合格线索时，增强组的参考列表为空。该试验独立于四种主方法。
+配对试验参考了 [EMNLP 2025 的候选图生成与筛选方法](https://aclanthology.org/2025.emnlp-main.1004/)。在同一条无检索短评上构造两组相同预算的候选。两组共享基础提示、增强提示和筛选规则。仅 `eaig_visual_evidence` 获得检索到的图像描述，`eaig_adapted` 无此输入。样本缺少合格线索时，增强组的参考列表为空。该试验独立于四种主方法。
 
 ```sh
 python -m scripts.run_eaig --data outputs/synthetic/fixture \
