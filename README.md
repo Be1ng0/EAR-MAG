@@ -4,7 +4,22 @@
 
 [实验设计与论文对照](05_从EAIG4SD到事件约束图文生成.md) · [杭州公交试跑](杭州公交试跑.md) · [预测数据契约](schemas/PredictionOutput.schema.json)
 
-## 快速运行
+## Streamlit 多智能体调试平台
+
+使用 Python 3.11–3.13，在项目根目录执行。首次启动可以直接用虚构样例，无需密钥。
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-dashboard.txt
+python -m streamlit run streamlit_app.py
+```
+
+打开 [本机控制台](http://127.0.0.1:8501)。从“单步调试”开始查看检索排名、原始返回与选图理由。编辑提示词后可保留上游结果，从选定阶段重跑。选择“全部四种模式”进行同样本对照。实验历史支持导出 HTML、CSV 和 JSONL。
+
+[小组操作指南](dashboard/README.md) 包含 Windows 安装、VS Code 启动、OpenLux 配置、数据目录与回放说明。默认离线，真实模型调用可能产生费用。实验和数据留在各自电脑上。
+
+## 命令行快速运行
 
 使用 Python 3.11–3.13，在项目根目录执行。仓库仅包含代码、配置和研究说明，不包含社媒数据、模型权重、密钥、离线依赖安装包或评分答案。
 
@@ -18,7 +33,7 @@ python -m pytest -q
 
 打开 `outputs/synthetic/index.html` 查看结果。示例会本地构造一条虚构的图书馆预约命题、正反两种立场和一张示意图。四种主方法共输出 8 条预测，额外的配对试验生成 4 组候选。依赖装好后演示无需联网。缺少私人杭州公交数据时，对应集成测试会跳过。
 
-**默认模型为模拟后端。** 模板文案、占位媒体和模拟审核只验证程序行为。模拟模式下多候选固定取首张，语义分数为空。真实模型需分别配置，尚未完成在线或 GPU 联调。
+**默认模型为模拟后端。** 模板文案、占位媒体和模拟审核只验证程序行为。模拟模式下多候选固定取首张，语义分数为空。可通过 `configs/openlux.yaml` 切换到真实服务。真实生图、视频及 GPU 推理仍需在目标环境验证。
 
 ## 方法和比较
 
@@ -110,7 +125,26 @@ python -m scripts.validate_outputs --data data/rebuilt --exp_name rebuilt
 
 ## 接入真实服务时的配置
 
-当前包不含密钥或模型权重。复制 `configs/base.yaml` 修改模型名并通过 `--config` 指定。密钥和地址只从环境变量读取。真实服务会收到相关输入，切换前先确认数据授权、费用及模型部署。禁止将第四部分的裁判 `gpt-6.1-sol` 配置为内部模型。
+### OpenLux
+
+`configs/openlux.yaml` 继承离线配置中的检索参数，显式启用真实文本、图文审核和图片生成。三者及可选的视频、向量接口共用一枚 OpenLux 令牌。请求固定发往 `https://api.openlux.ai`。环境变量 `OPENLUX_API_KEY` 优先。也可以在项目根目录的 `.env.openlux-path` 中写一行已有密钥文件的绝对路径。程序只读取该文件中的 `OPENLUX_API_KEY=...`，不会执行文件内容。不要提交密钥或本机路径。
+
+```sh
+python -m scripts.check_openlux            # 本地检查，仅读取配置与凭据
+python -m scripts.check_openlux --online   # 只读账号模型列表，无法确认余额或实际生成效果
+```
+
+先运行上面的离线演示构建虚构样本。下面的命令**会向平台发送样本内容，可能产生费用**。它使用一条样本测试写作、绘图与审核，单条样本可能调用多次模型。
+
+```sh
+python -m scripts.run_batch --config configs/openlux.yaml --data outputs/synthetic/fixture --exp_name openlux_one --mode always_generate --limit 1
+```
+
+切换到 `full_adaptive` 时请换实验名。该模式可以直接选用检索图片。视频默认关闭，按需加 `--enable_video` 启用 4 秒 Vidu 视频。检索默认使用本地知识库。将 `embedding_model` 设为 `text-embedding-3-small` 会把查询和候选文本发给平台。联网搜索需要另配下表的检索网关。第四部分的裁判模型保留给独立评测。
+
+### 自定义网关
+
+复制 `configs/base.yaml` 修改模型名并通过 `--config` 指定。通用网关的地址和密钥从以下环境变量读取。真实服务会收到相关输入，切换前先确认数据授权、费用及模型部署。禁止将第四部分的裁判 `gpt-6.1-sol` 配置为内部模型。
 
 | 变量或选项 | 服务契约 |
 |---|---|

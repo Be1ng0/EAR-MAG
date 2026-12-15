@@ -1,4 +1,5 @@
 from backends.llm_vlm import render
+from pipeline.observer import stage
 from schemas.dataset_io import Nonempty, Strict
 from schemas.prediction_io import ImageRoute, Relation
 
@@ -37,25 +38,13 @@ class StrategistRouter:
     def __init__(self, chat):
         self.chat = chat
 
+    @stage("route")
     def plan(
         self, s, parsed, bundle, allow_retrieve_display, pure=False, revision="", force_image=False
     ):
         images = eligible(bundle.images, s) if allow_retrieve_display and not force_image else []
         videos = eligible(bundle.videos, s) if allow_retrieve_display else []
         texts = [r.text[:450] for r in bundle.texts]
-        if self.chat.cfg.mock_llm:
-            # Exercise both paths deterministically, without claiming visual understanding.
-            display = bool(images) and (pure or s.stance == "support")
-            return Plan(
-                chosen_aspect=s.aspect_hint or s.proposition,
-                supporting_points=texts[:2],
-                image_route="RETRIEVE_DISPLAY" if display or pure else "PLAN_GENERATE",
-                selected_media_id=images[0].media_id if display else None,
-                selected_video_id=videos[0].media_id if videos and (pure or display) else None,
-                route_reason="offline fixture",
-                visual_relation=None if display or pure else "mechanism",
-                visual_concept=None if display or pure else "simple editorial diagram",
-            )
         if pure:
             revision += " 纯检索基线。必须选择 RETRIEVE_DISPLAY，分别挑选最合适图片和视频，没有素材时 ID 为 null。"
         if force_image:
@@ -70,6 +59,20 @@ class StrategistRouter:
             allow_retrieve_display=allow_retrieve_display,
             instructions=revision,
         )
+
+        if self.chat.cfg.mock_llm:
+            # Exercise both paths deterministically, without claiming visual understanding.
+            display = bool(images) and (pure or s.stance == "support")
+            return Plan(
+                chosen_aspect=s.aspect_hint or s.proposition,
+                supporting_points=texts[:2],
+                image_route="RETRIEVE_DISPLAY" if display or pure else "PLAN_GENERATE",
+                selected_media_id=images[0].media_id if display else None,
+                selected_video_id=videos[0].media_id if videos and (pure or display) else None,
+                route_reason="offline fixture",
+                visual_relation=None if display or pure else "mechanism",
+                visual_concept=None if display or pure else "simple editorial diagram",
+            )
 
         def check(plan):
             display = plan.image_route == "RETRIEVE_DISPLAY"

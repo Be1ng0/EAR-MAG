@@ -27,3 +27,7 @@ secrets.*
 *.jsonl
 checkpoints/
 models/
+
+.streamlit/secrets.toml
+.playwright-cli/
+output/playwright/

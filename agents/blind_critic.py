@@ -1,4 +1,5 @@
 from backends.llm_vlm import render
+from pipeline.observer import stage
 from schemas.prediction_io import BlindEval, CriticVerdict
 
 
@@ -6,8 +7,17 @@ class DirectBlindCritic:
     def __init__(self, chat):
         self.chat = chat
 
+    @stage("review")
     def blind_evaluate(self, *, background, proposition, language, text, image_path):
         # Only pixel bytes and the five allowed fields reach the VLM.
+        prompt = render(
+            "05_blind_critic",
+            summary=background.summary,
+            atomic_facts=background.known_facts,
+            proposition=proposition,
+            language=language,
+            text=text,
+        )
         if self.chat.cfg.mock_llm:
             stance = (
                 "support"
@@ -26,14 +36,6 @@ class DirectBlindCritic:
                 critique_text="",
                 critique_media="",
             )
-        prompt = render(
-            "05_blind_critic",
-            summary=background.summary,
-            atomic_facts=background.known_facts,
-            proposition=proposition,
-            language=language,
-            text=text,
-        )
         return self.chat.ask(prompt, BlindEval, image=image_path)
 
 

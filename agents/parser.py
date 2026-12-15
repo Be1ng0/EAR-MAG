@@ -3,6 +3,7 @@ import random
 from pydantic import Field
 
 from backends.llm_vlm import render
+from pipeline.observer import stage
 from schemas.dataset_io import Nonempty, Strict
 
 STYLES = ["理性务实型", "切身经历共鸣型", "细节追问型", "通俗直白短评型"]
@@ -31,11 +32,13 @@ class ConstraintQueryParser:
     def __init__(self, chat):
         self.chat = chat
 
+    @stage("parse")
     def run(self, sample, examples):
         cfg = self.chat.cfg
         style = random.Random(f"{cfg.seed}/{sample.sample_id}").choice(STYLES)
         bg = sample.background
         facts = bg.known_facts or [bg.summary]
+        prompt = render("01_parser", **inputs(sample), examples=examples, style=style)
         if cfg.mock_llm:
             return Parsed(
                 atomic_facts=facts[:6],
@@ -44,7 +47,6 @@ class ConstraintQueryParser:
                 visual_intent_query=bg.summary + " " + sample.proposition,
                 style_seed=style,
             )
-        prompt = render("01_parser", **inputs(sample), examples=examples, style=style)
         result = self.chat.ask(prompt, Parsed)
         # Model summaries and retrieved claims cannot expand the fact whitelist.
         result.atomic_facts = [

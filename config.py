@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parent
 
 
 class Config(Strict):
+    provider: Literal["generic", "openlux"] = "generic"
     generation_candidates: Literal[1, 3, 9] = 1
     clip_dir: Nonempty | None = None
     mock_llm: bool
@@ -54,4 +55,7 @@ class Config(Strict):
     @classmethod
     def load(cls, path=ROOT / "configs/base.yaml", **overrides):
         raw = yaml.safe_load(Path(path).read_text(encoding="utf8"))
+        if raw.get("extends") == "base.yaml":
+            raw.pop("extends")
+            raw = yaml.safe_load((ROOT / "configs/base.yaml").read_text(encoding="utf8")) | raw
         return cls.model_validate(raw | {k: v for k, v in overrides.items() if v is not None})

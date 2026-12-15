@@ -3,6 +3,8 @@ import io
 
 from PIL import Image, ImageDraw
 
+from pipeline.observer import stage
+
 from .media import frozen_pipeline, generate_api, local_lock
 
 DEFAULT_NEG = (
@@ -14,6 +16,7 @@ class T2IEngine:
     def __init__(self, cfg):
         self.cfg = cfg
 
+    @stage("image")
     def generate(self, prompt, path, neg_prompt=DEFAULT_NEG, *, seed=None):
         cfg = self.cfg
         path.parent.mkdir(parents=True, exist_ok=True)

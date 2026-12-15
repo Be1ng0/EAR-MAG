@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 210 190" aria-hidden="true"><g fill="none" stroke="#77d6b5" stroke-width="1.2">
+    <circle opacity=".28" cx="122" cy="95" r="86"/><circle opacity=".32" cx="122" cy="95" r="60"/>
+    <circle opacity=".45" cx="122" cy="95" r="35"/><path d="M23 133L76 57 122 95 169 131 207 73M23 133L122 95 153 15" opacity=".75"/></g>
+    <g fill="#83dfbd"><circle cx="23" cy="133" r="5"/><circle cx="76" cy="57" r="7"/><circle cx="169" cy="131" r="6"/><circle cx="153" cy="15" r="4"/></g>
+    <circle cx="122" cy="95" r="12" fill="#ffd580"/></svg>

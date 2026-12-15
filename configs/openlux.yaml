@@ -1,0 +1,18 @@
+# 仅在显式指定此配置时使用真实服务，可能产生费用。
+extends: base.yaml
+provider: openlux
+mock_llm: false
+mock_media: false
+enable_video: false
+enable_web_search: false
+embedding_model: null  # 按需改为 text-embedding-3-small，会发送检索文本
+workers: 1
+sample_retries: 0
+timeout: 300
+generation_candidates: 1
+llm_model: deepseek-v4.1-flash
+vlm_critic_model: gemini-3-flash-preview
+t2i_backend: images_api
+t2i_model: gpt-image-2.5-sunburst
+i2v_backend: api
+i2v_model: viduq2-turbo

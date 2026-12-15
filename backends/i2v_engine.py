@@ -3,6 +3,8 @@ import subprocess
 import imageio_ffmpeg
 from PIL import Image
 
+from pipeline.observer import stage
+
 from .llm_vlm import image_uri
 from .media import frozen_pipeline, generate_api, local_lock
 
@@ -21,6 +23,7 @@ class I2VEngine:
     def __init__(self, cfg):
         self.cfg = cfg
 
+    @stage("video")
     def generate(self, image_path, path, motion):
         path.parent.mkdir(parents=True, exist_ok=True)
         cfg = self.cfg

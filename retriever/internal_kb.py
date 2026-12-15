@@ -6,6 +6,8 @@ from math import sqrt
 import numpy as np
 from rank_bm25 import BM25Plus
 
+from backends import openlux
+from pipeline.observer import note, stage
 from schemas.dataset_io import KBMediaItem, KBTextItem, read_rows, safe_path, unique
 
 from . import web_search
@@ -39,12 +41,11 @@ def rank(cfg, items, query, limit, sample):
     q = tokenize(query)
     bm = BM25Plus(words, delta=0).get_scores(q)
     if cfg.embedding_model:
-        raw = web_search.post(
-            cfg,
-            cfg.embedding_url_env,
-            cfg.embedding_key_env,
-            {"model": cfg.embedding_model, "input": [query, *docs]},
-        )
+        payload = {"model": cfg.embedding_model, "input": [query, *docs]}
+        if cfg.provider == "openlux":
+            raw = openlux.embeddings(payload, cfg.timeout)
+        else:
+            raw = web_search.post(cfg, cfg.embedding_url_env, cfg.embedding_key_env, payload)
         vectors = np.asarray([r["embedding"] for r in sorted(raw["data"], key=lambda x: x["index"])])
         if len(vectors) != len(docs) + 1 or not np.isfinite(vectors).all():
             raise ValueError("Embedding response mismatch")
@@ -57,7 +58,19 @@ def rank(cfg, items, query, limit, sample):
         hint = item.stance_by_proposition.get(sample.proposition, getattr(item, "stance_hint", None))
         if hint in ("support", "oppose"):
             scores[i] += 0.25 if hint == sample.stance else -0.4
-    return [items[i] for i in np.argsort(-scores, kind="stable")[:limit]]
+    order = np.argsort(-scores, kind="stable")[:limit]
+    note(
+        "rankings",
+        dict(
+            query=query,
+            size=len(items),
+            hits=[
+                dict(id=getattr(items[i], "media_id", items[i].record_id), score=float(scores[i]))
+                for i in order
+            ],
+        ),
+    )
+    return [items[i] for i in order]
 
 
 @dataclass
@@ -81,6 +94,7 @@ class StrictIsolatedRetriever:
         for row in [*self.texts.values(), *self.media.values()]:
             self.index[row.event_id].append(row)
 
+    @stage("retrieve")
     def retrieve(self, sample, parsed, enable_web=False):
         cfg = self.cfg
         guard = IsolationFilter(sample.isolation_meta)

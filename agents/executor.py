@@ -8,6 +8,7 @@ from agents.visual_evidence import cue_prompt, visual_evidence
 from backends.i2v_engine import I2VEngine
 from backends.llm_vlm import render
 from backends.t2i_engine import DEFAULT_NEG, T2IEngine
+from pipeline.observer import stage
 from schemas.dataset_io import KBMediaItem, Nonempty, Strict, safe_path
 
 from .parser import inputs
@@ -73,9 +74,8 @@ class MediaAnchoredWriter:
     def __init__(self, chat):
         self.chat = chat
 
+    @stage("write")
     def write_media_anchored(self, s, parsed, plan, item=None, revision=""):
-        if self.chat.cfg.mock_llm:
-            return mock_text(s)
         context = {"caption": item.visual_caption, "ocr": item.ocr_text} if item else None
         prompt = render(
             "04_writer",
@@ -86,6 +86,8 @@ class MediaAnchoredWriter:
             media_context=context,
             revision_instruction=revision,
         )
+        if self.chat.cfg.mock_llm:
+            return mock_text(s)
         return self.chat.ask(prompt, Written, check=lambda r: check_text(s, r)).text
 
 
@@ -93,13 +95,8 @@ class VisualTranslator:
     def __init__(self, chat):
         self.chat = chat
 
+    @stage("translate")
     def translate(self, s, plan, text, revision, cues=()):
-        if self.chat.cfg.mock_llm:
-            return Script(
-                image_prompt="Flat editorial illustration, no text, no watermark",
-                negative_prompt=DEFAULT_NEG,
-                video_motion_prompt=MOTION,
-            )
         prompt = render(
             "04_visual_translator",
             **plan.model_dump(),
@@ -108,6 +105,12 @@ class VisualTranslator:
             revision_instruction=revision,
         )
         prompt += "\n事实白名单：" + s.background.model_dump_json() + cue_prompt(cues)
+        if self.chat.cfg.mock_llm:
+            return Script(
+                image_prompt="Flat editorial illustration, no text, no watermark",
+                negative_prompt=DEFAULT_NEG,
+                video_motion_prompt=MOTION,
+            )
         return self.chat.ask(prompt, Script, check=check_prompt)
 
 
@@ -122,7 +125,9 @@ class CoModalExecutor:
         self.translator = VisualTranslator(chat)
         self.t2i, self.i2v = T2IEngine(chat.cfg), I2VEngine(chat.cfg)
 
-    def zero_shot(self, s):
+    @stage("zero")
+    def zero_prompt(self, s):
+        prompt = render("00_zero_shot", **inputs(s))
         if self.chat.cfg.mock_llm:
             result = ZeroShot(text=mock_text(s), image_prompt="Editorial illustration without text")
         else:
@@ -131,7 +136,11 @@ class CoModalExecutor:
                 check_text(s, row)
                 check_prompt(row)
 
-            result = self.chat.ask(render("00_zero_shot", **inputs(s)), ZeroShot, check=validate)
+            result = self.chat.ask(prompt, ZeroShot, check=validate)
+        return result
+
+    def zero_shot(self, s):
+        result = self.zero_prompt(s)
         return Draft(
             result.text,
             self.t2i.generate(result.image_prompt, self.work / "0.png"),

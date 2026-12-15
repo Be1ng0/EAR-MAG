@@ -7,12 +7,25 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
+from . import openlux
+
 
 def generate_api(cfg, role, payload):
-    url = os.environ[getattr(cfg, role + "_url_env")]
-    key = os.getenv(getattr(cfg, role + "_key_env"))
-    headers = {"Authorization": "Bearer " + key} if key else {}
-    with httpx.Client(timeout=cfg.timeout) as client:
+    vidu = cfg.provider == "openlux" and role == "i2v"
+    if cfg.provider == "openlux":
+        url = openlux.BASE + ("/ent/v2/img2video" if vidu else "/v1/images/generations")
+        headers = openlux.headers()
+        if vidu:
+            payload = payload.copy()
+            payload["images"] = [payload.pop("image")]
+        session = openlux.client(cfg.timeout)
+    else:
+        url = os.environ[getattr(cfg, role + "_url_env")]
+        key = os.getenv(getattr(cfg, role + "_key_env"))
+        headers = {"Authorization": "Bearer " + key} if key else {}
+        session = httpx.Client(timeout=cfg.timeout)
+    with session as client:
+        task_id = ""
         response = client.post(url, headers=headers, json=payload)
         deadline = time.monotonic() + cfg.timeout
         while True:
@@ -20,6 +33,9 @@ def generate_api(cfg, role, payload):
             if response.headers.get("content-type", "").startswith(("image/", "video/")):
                 return response.content
             body = response.json()
+            if vidu:
+                task_id = task_id or str(body.get("task_id", ""))
+                body = openlux.video_result(body, task_id)
             if body.get("status") in ("failed", "cancelled", "error"):
                 raise RuntimeError(f"{role} generation failed")
             if body.get("status") not in ("pending", "queued", "running", "processing"):

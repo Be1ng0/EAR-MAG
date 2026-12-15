@@ -9,6 +9,9 @@ from openai import OpenAI
 from PIL import Image
 
 from config import ROOT
+from pipeline.observer import note, observer
+
+from . import openlux
 
 
 @lru_cache
@@ -21,7 +24,12 @@ def render(name, **values):
         value = values[match[1]]
         return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
 
-    return re.sub(r"\{(\w+)\}", substitute, template(name))
+    scope = observer.get()
+    source = scope.templates[name] if scope is not None else template(name)
+    result = re.sub(r"\{(\w+)\}", substitute, source)
+    note("template", name)
+    note("preview", result)
+    return result
 
 
 def image_uri(path):
@@ -46,10 +54,16 @@ class Chat:
 
     def client(self, role):
         if role not in self.clients:
-            url = os.environ[getattr(self.cfg, role + "_base_env")]
-            key = os.environ[getattr(self.cfg, role + "_key_env")]
+            options = {}
+            if self.cfg.provider == "openlux":
+                url = openlux.BASE + "/v1"
+                key = openlux.api_key()
+                options["http_client"] = openlux.client(self.cfg.timeout)
+            else:
+                url = os.environ[getattr(self.cfg, role + "_base_env")]
+                key = os.environ[getattr(self.cfg, role + "_key_env")]
             self.clients[role] = OpenAI(
-                base_url=url, api_key=key, timeout=self.cfg.timeout, max_retries=0
+                base_url=url, api_key=key, timeout=self.cfg.timeout, max_retries=0, **options
             )
         return self.clients[role]
 
@@ -74,6 +88,20 @@ class Chat:
             if response.usage:
                 self.tokens += response.usage.total_tokens or 0
             raw = response.choices[0].message.content or ""
+            if observer.get() is not None:
+                note(
+                    "calls",
+                    dict(
+                        model=model,
+                        schema=schema.__name__,
+                        system=messages[0]["content"],
+                        prompt=prompt,
+                        image=image.name if image else None,
+                        retry=messages[2:],
+                        raw=raw,
+                        tokens=response.usage.total_tokens if response.usage else 0,
+                    ),
+                )
             try:
                 result = schema.model_validate_json(raw)
                 if check:

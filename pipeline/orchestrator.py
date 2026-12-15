@@ -10,6 +10,7 @@ from agents.executor import CoModalExecutor
 from agents.parser import ConstraintQueryParser
 from agents.strategist_router import StrategistRouter
 from backends.llm_vlm import Chat
+from pipeline.observer import note, observer
 from retriever.internal_kb import Bundle, StrictIsolatedRetriever
 from schemas.dataset_io import ICLExample, Identity
 from schemas.prediction_io import MODES, PredictionOutput, Round
@@ -97,6 +98,7 @@ class Pipeline:
                     route=plan.image_route,
                     score=compute_composite_score(blind, s.stance),
                 )
+                note("verdict", record.model_dump(exclude={"selected"}))
                 history.append(record)
                 candidates.append((record, draft, plan))
                 if record.action == "PASS" or n == cfg.max_reflection_rounds:
@@ -131,7 +133,10 @@ class Pipeline:
                 temp = work / ("copy" + ext)
                 shutil.copyfile(path, temp)
                 path = temp
-            path.replace(dest)
+            if observer.get() is None:
+                path.replace(dest)
+            else:
+                shutil.copyfile(path, dest)
             return dest.relative_to(self.exp.parent.parent).as_posix()
 
         if executor.generation_log:
