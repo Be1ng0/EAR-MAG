@@ -1,0 +1,98 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "media_id": {
+      "minLength": 1,
+      "title": "Media Id",
+      "type": "string"
+    },
+    "record_id": {
+      "minLength": 1,
+      "title": "Record Id",
+      "type": "string"
+    },
+    "event_id": {
+      "minLength": 1,
+      "title": "Event Id",
+      "type": "string"
+    },
+    "media_type": {
+      "enum": [
+        "image",
+        "video_keyframe",
+        "video"
+      ],
+      "title": "Media Type",
+      "type": "string"
+    },
+    "media_path": {
+      "minLength": 1,
+      "title": "Media Path",
+      "type": "string"
+    },
+    "visual_caption": {
+      "title": "Visual Caption",
+      "type": "string"
+    },
+    "ocr_text": {
+      "default": "",
+      "title": "Ocr Text",
+      "type": "string"
+    },
+    "tags": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Tags",
+      "type": "array"
+    },
+    "parent_text": {
+      "default": "",
+      "title": "Parent Text",
+      "type": "string"
+    },
+    "parent_video_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Parent Video Id"
+    },
+    "stance_by_proposition": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {},
+      "title": "Stance By Proposition",
+      "type": "object"
+    },
+    "source_url": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Source Url"
+    }
+  },
+  "required": [
+    "media_id",
+    "record_id",
+    "event_id",
+    "media_type",
+    "media_path",
+    "visual_caption"
+  ],
+  "title": "KBMediaItem",
+  "type": "object"
+}

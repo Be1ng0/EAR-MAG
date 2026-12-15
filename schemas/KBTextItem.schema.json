@@ -1,0 +1,75 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "record_id": {
+      "minLength": 1,
+      "title": "Record Id",
+      "type": "string"
+    },
+    "event_id": {
+      "minLength": 1,
+      "title": "Event Id",
+      "type": "string"
+    },
+    "text": {
+      "minLength": 1,
+      "title": "Text",
+      "type": "string"
+    },
+    "record_type": {
+      "enum": [
+        "event_desc",
+        "no_stance_bg",
+        "comment_arg"
+      ],
+      "title": "Record Type",
+      "type": "string"
+    },
+    "language": {
+      "minLength": 1,
+      "title": "Language",
+      "type": "string"
+    },
+    "stance_hint": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Stance Hint"
+    },
+    "stance_by_proposition": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {},
+      "title": "Stance By Proposition",
+      "type": "object"
+    },
+    "source_url": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Source Url"
+    }
+  },
+  "required": [
+    "record_id",
+    "event_id",
+    "text",
+    "record_type",
+    "language"
+  ],
+  "title": "KBTextItem",
+  "type": "object"
+}

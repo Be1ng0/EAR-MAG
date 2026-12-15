@@ -1,0 +1,499 @@
+{
+  "$defs": {
+    "Output": {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "image_path": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Image Path"
+        },
+        "image_source": {
+          "enum": [
+            "retrieved",
+            "generated",
+            "none"
+          ],
+          "title": "Image Source",
+          "type": "string"
+        },
+        "video_path": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Video Path"
+        },
+        "video_source": {
+          "enum": [
+            "retrieved",
+            "i2v_generated",
+            "t2v_generated",
+            "none"
+          ],
+          "title": "Video Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "image_path",
+        "image_source",
+        "video_path",
+        "video_source"
+      ],
+      "title": "Output",
+      "type": "object"
+    },
+    "Round": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "PASS",
+            "FALLBACK_TO_GENERATE",
+            "REVISE_TEXT_ONLY",
+            "REVISE_MEDIA_ONLY"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "text_needs_fix": {
+          "title": "Text Needs Fix",
+          "type": "boolean"
+        },
+        "media_needs_fix": {
+          "title": "Media Needs Fix",
+          "type": "boolean"
+        },
+        "relevance_ok": {
+          "title": "Relevance Ok",
+          "type": "boolean"
+        },
+        "blind_text_stance": {
+          "enum": [
+            "support",
+            "oppose",
+            "unclear"
+          ],
+          "title": "Blind Text Stance",
+          "type": "string"
+        },
+        "blind_media_stance": {
+          "enum": [
+            "support",
+            "oppose",
+            "neutral",
+            "irrelevant"
+          ],
+          "title": "Blind Media Stance",
+          "type": "string"
+        },
+        "factual_score": {
+          "maximum": 5,
+          "minimum": 1,
+          "title": "Factual Score",
+          "type": "integer"
+        },
+        "factual_violations": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Factual Violations",
+          "type": "array"
+        },
+        "coord_score": {
+          "maximum": 5,
+          "minimum": 1,
+          "title": "Coord Score",
+          "type": "integer"
+        },
+        "media_quality_ok": {
+          "title": "Media Quality Ok",
+          "type": "boolean"
+        },
+        "language_ok": {
+          "title": "Language Ok",
+          "type": "boolean"
+        },
+        "critique_text": {
+          "title": "Critique Text",
+          "type": "string"
+        },
+        "critique_media": {
+          "title": "Critique Media",
+          "type": "string"
+        },
+        "round": {
+          "title": "Round",
+          "type": "integer"
+        },
+        "route": {
+          "enum": [
+            "RETRIEVE_DISPLAY",
+            "PLAN_GENERATE"
+          ],
+          "title": "Route",
+          "type": "string"
+        },
+        "score": {
+          "title": "Score",
+          "type": "integer"
+        },
+        "selected": {
+          "default": false,
+          "title": "Selected",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action",
+        "reason",
+        "text_needs_fix",
+        "media_needs_fix",
+        "relevance_ok",
+        "blind_text_stance",
+        "blind_media_stance",
+        "factual_score",
+        "factual_violations",
+        "coord_score",
+        "media_quality_ok",
+        "language_ok",
+        "critique_text",
+        "critique_media",
+        "round",
+        "route",
+        "score"
+      ],
+      "title": "Round",
+      "type": "object"
+    },
+    "RoutingTelemetry": {
+      "additionalProperties": false,
+      "properties": {
+        "image_initial_route": {
+          "enum": [
+            "RETRIEVE_DISPLAY",
+            "PLAN_GENERATE"
+          ],
+          "title": "Image Initial Route",
+          "type": "string"
+        },
+        "image_final_route": {
+          "enum": [
+            "RETRIEVE_DISPLAY",
+            "PLAN_GENERATE"
+          ],
+          "title": "Image Final Route",
+          "type": "string"
+        },
+        "video_final_route": {
+          "enum": [
+            "NONE",
+            "RETRIEVE_VIDEO",
+            "I2V_FROM_IMAGE"
+          ],
+          "title": "Video Final Route",
+          "type": "string"
+        },
+        "visual_relation": {
+          "anyOf": [
+            {
+              "enum": [
+                "mechanism",
+                "scene",
+                "reinforce",
+                "neutral_ground"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Visual Relation"
+        },
+        "selected_kb_image_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Selected Kb Image Id"
+        },
+        "selected_kb_video_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Selected Kb Video Id"
+        },
+        "fallback_triggered": {
+          "title": "Fallback Triggered",
+          "type": "boolean"
+        },
+        "fallback_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Fallback Reason"
+        },
+        "reflection_rounds": {
+          "minimum": 0,
+          "title": "Reflection Rounds",
+          "type": "integer"
+        },
+        "internal_critic_passed": {
+          "title": "Internal Critic Passed",
+          "type": "boolean"
+        },
+        "leakage_check_passed": {
+          "title": "Leakage Check Passed",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "image_initial_route",
+        "image_final_route",
+        "video_final_route",
+        "visual_relation",
+        "selected_kb_image_id",
+        "selected_kb_video_id",
+        "fallback_triggered",
+        "fallback_reason",
+        "reflection_rounds",
+        "internal_critic_passed",
+        "leakage_check_passed"
+      ],
+      "title": "RoutingTelemetry",
+      "type": "object"
+    },
+    "RuntimeMeta": {
+      "additionalProperties": false,
+      "properties": {
+        "llm_model": {
+          "minLength": 1,
+          "title": "Llm Model",
+          "type": "string"
+        },
+        "vlm_critic_model": {
+          "minLength": 1,
+          "title": "Vlm Critic Model",
+          "type": "string"
+        },
+        "t2i_model": {
+          "minLength": 1,
+          "title": "T2I Model",
+          "type": "string"
+        },
+        "i2v_model": {
+          "minLength": 1,
+          "title": "I2V Model",
+          "type": "string"
+        },
+        "latency_sec": {
+          "minimum": 0,
+          "title": "Latency Sec",
+          "type": "number"
+        },
+        "total_tokens": {
+          "minimum": 0,
+          "title": "Total Tokens",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "llm_model",
+        "vlm_critic_model",
+        "t2i_model",
+        "i2v_model",
+        "latency_sec",
+        "total_tokens"
+      ],
+      "title": "RuntimeMeta",
+      "type": "object"
+    },
+    "Trace": {
+      "additionalProperties": false,
+      "properties": {
+        "chosen_aspect": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Chosen Aspect"
+        },
+        "retrieved_text_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Retrieved Text Ids",
+          "type": "array"
+        },
+        "retrieved_media_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Retrieved Media Ids",
+          "type": "array"
+        },
+        "image_prompt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Image Prompt"
+        },
+        "video_motion_prompt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Video Motion Prompt"
+        },
+        "critic_history": {
+          "items": {
+            "$ref": "#/$defs/Round"
+          },
+          "title": "Critic History",
+          "type": "array"
+        }
+      },
+      "required": [
+        "chosen_aspect",
+        "retrieved_text_ids",
+        "retrieved_media_ids",
+        "image_prompt",
+        "video_motion_prompt",
+        "critic_history"
+      ],
+      "title": "Trace",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "sample_id": {
+      "pattern": "^[\\w-][\\w.-]{0,159}$",
+      "title": "Sample Id",
+      "type": "string"
+    },
+    "event_id": {
+      "minLength": 1,
+      "title": "Event Id",
+      "type": "string"
+    },
+    "subset": {
+      "enum": [
+        "core_dual_zh",
+        "core_dual_en",
+        "imbalanced_probe"
+      ],
+      "title": "Subset",
+      "type": "string"
+    },
+    "language": {
+      "enum": [
+        "zh",
+        "en"
+      ],
+      "title": "Language",
+      "type": "string"
+    },
+    "proposition": {
+      "minLength": 1,
+      "title": "Proposition",
+      "type": "string"
+    },
+    "stance": {
+      "enum": [
+        "support",
+        "oppose"
+      ],
+      "title": "Stance",
+      "type": "string"
+    },
+    "method": {
+      "enum": [
+        "zero_shot",
+        "pure_retrieval",
+        "always_generate",
+        "full_adaptive"
+      ],
+      "title": "Method",
+      "type": "string"
+    },
+    "output": {
+      "$ref": "#/$defs/Output"
+    },
+    "routing_telemetry": {
+      "$ref": "#/$defs/RoutingTelemetry"
+    },
+    "trace": {
+      "$ref": "#/$defs/Trace"
+    },
+    "runtime_meta": {
+      "$ref": "#/$defs/RuntimeMeta"
+    }
+  },
+  "required": [
+    "sample_id",
+    "event_id",
+    "subset",
+    "language",
+    "proposition",
+    "stance",
+    "method",
+    "output",
+    "routing_telemetry",
+    "trace",
+    "runtime_meta"
+  ],
+  "title": "PredictionOutput",
+  "type": "object"
+}

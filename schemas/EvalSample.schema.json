@@ -1,0 +1,143 @@
+{
+  "$defs": {
+    "EventBackground": {
+      "additionalProperties": false,
+      "properties": {
+        "summary": {
+          "minLength": 1,
+          "title": "Summary",
+          "type": "string"
+        },
+        "known_facts": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Known Facts",
+          "type": "array"
+        }
+      },
+      "required": [
+        "summary",
+        "known_facts"
+      ],
+      "title": "EventBackground",
+      "type": "object"
+    },
+    "IsolationMeta": {
+      "additionalProperties": false,
+      "properties": {
+        "blocked_record_ids": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Blocked Record Ids",
+          "type": "array"
+        },
+        "blocked_image_ids": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Blocked Image Ids",
+          "type": "array"
+        },
+        "blocked_video_ids": {
+          "default": [],
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Blocked Video Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "blocked_record_ids",
+        "blocked_image_ids"
+      ],
+      "title": "IsolationMeta",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "sample_id": {
+      "pattern": "^[\\w-][\\w.-]{0,159}$",
+      "title": "Sample Id",
+      "type": "string"
+    },
+    "event_id": {
+      "minLength": 1,
+      "title": "Event Id",
+      "type": "string"
+    },
+    "subset": {
+      "enum": [
+        "core_dual_zh",
+        "core_dual_en",
+        "imbalanced_probe"
+      ],
+      "title": "Subset",
+      "type": "string"
+    },
+    "language": {
+      "enum": [
+        "zh",
+        "en"
+      ],
+      "title": "Language",
+      "type": "string"
+    },
+    "proposition": {
+      "minLength": 1,
+      "title": "Proposition",
+      "type": "string"
+    },
+    "stance": {
+      "enum": [
+        "support",
+        "oppose"
+      ],
+      "title": "Stance",
+      "type": "string"
+    },
+    "background": {
+      "$ref": "#/$defs/EventBackground"
+    },
+    "aspect_hint": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Aspect Hint"
+    },
+    "statement_type": {
+      "const": "opinion",
+      "default": "opinion",
+      "title": "Statement Type",
+      "type": "string"
+    },
+    "isolation_meta": {
+      "$ref": "#/$defs/IsolationMeta"
+    }
+  },
+  "required": [
+    "sample_id",
+    "event_id",
+    "subset",
+    "language",
+    "proposition",
+    "stance",
+    "background",
+    "isolation_meta"
+  ],
+  "title": "EvalSample",
+  "type": "object"
+}

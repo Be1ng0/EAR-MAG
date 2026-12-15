@@ -1,0 +1,35 @@
+# 默认全离线。真实模型名按部署修改，密钥只读环境变量。
+mock_llm: true
+mock_media: true
+enable_video: true
+enable_web_search: false
+max_reflection_rounds: 2
+top_k_text: 5
+top_k_image: 5
+top_k_video: 3
+workers: 2
+sample_retries: 1
+timeout: 120
+seed: 42
+llm_model: deepseek-v4.1-flash
+vlm_critic_model: gemini-3-flash-preview
+t2i_model: FLUX.1-schnell
+i2v_model: Wan2.1-I2V
+llm_base_env: EAR_LLM_BASE
+llm_key_env: EAR_LLM_KEY
+vlm_base_env: EAR_VLM_BASE
+vlm_key_env: EAR_VLM_KEY
+t2i_url_env: EAR_T2I_URL
+t2i_key_env: EAR_T2I_KEY
+i2v_url_env: EAR_I2V_URL
+i2v_key_env: EAR_I2V_KEY
+web_url_env: EAR_WEB_URL
+web_key_env: EAR_WEB_KEY
+embedding_url_env: EAR_EMBEDDING_URL
+embedding_key_env: EAR_EMBEDDING_KEY
+embedding_model: null
+t2i_backend: api
+i2v_backend: api
+# 配置真实多候选前，另装 requirements-clip.txt 并指定本地权重。
+# generation_candidates: 3
+# clip_dir: /path/to/local/clip

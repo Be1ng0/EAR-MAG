@@ -1,0 +1,211 @@
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from agents.candidates import select
+from agents.visual_evidence import cue_prompt, visual_evidence
+from backends.i2v_engine import I2VEngine
+from backends.llm_vlm import render
+from backends.t2i_engine import DEFAULT_NEG, T2IEngine
+from schemas.dataset_io import KBMediaItem, Nonempty, Strict, safe_path
+
+from .parser import inputs
+
+MOTION = "Slow steady camera push in, preserve composition and all shapes."
+
+
+class Written(Strict):
+    text: Nonempty
+
+
+class ZeroShot(Written):
+    image_prompt: Nonempty
+
+
+class Script(Strict):
+    image_prompt: Nonempty
+    negative_prompt: Nonempty
+    video_motion_prompt: Nonempty
+
+
+@dataclass(frozen=True)
+class Draft:
+    text: str
+    path: Path | None
+    item: KBMediaItem | None = None
+    prompt: str | None = None
+    motion: str = MOTION
+
+
+def mock_text(s):
+    if s.language == "en":
+        lead = "I favor" if s.stance == "support" else "I disagree with"
+        return (
+            f"{lead} this proposal: {s.proposition} The real question is how it would work "
+            "for people who depend on it every day. That practical impact matters more to me "
+            "than how simple the idea sounds on paper."
+        )
+    lead = "我赞成" if s.stance == "support" else "我不赞同"
+    return (
+        f"说到“{s.proposition.rstrip('。')}”，{lead}这样的安排。"
+        "对日常受影响的人来说，最要紧的是实际操作起来是否方便，遇到特殊情况又该怎么处理。"
+    )
+
+
+def check_text(s, result):
+    if s.language == "zh":
+        valid = 60 <= len(result.text) <= 180 and re.search("[一-鿿]", result.text)
+    else:
+        valid = 40 <= len(result.text.split()) <= 100 and not re.search("[一-鿿]", result.text)
+    if not valid:
+        raise ValueError("请遵守指定语言及长度限制")
+
+
+def check_prompt(result):
+    if re.search(r"\b(supporting|opposing|opinion|protesting)\b", result.image_prompt, re.IGNORECASE):
+        raise ValueError("Use concrete subjects, no abstract stance terms")
+    if isinstance(result, Script) and len(result.video_motion_prompt.split()) > 20:
+        raise ValueError("Motion must be at most 20 words")
+
+
+class MediaAnchoredWriter:
+    def __init__(self, chat):
+        self.chat = chat
+
+    def write_media_anchored(self, s, parsed, plan, item=None, revision=""):
+        if self.chat.cfg.mock_llm:
+            return mock_text(s)
+        context = {"caption": item.visual_caption, "ocr": item.ocr_text} if item else None
+        prompt = render(
+            "04_writer",
+            **inputs(s),
+            **parsed.model_dump(),
+            chosen_aspect=plan.chosen_aspect,
+            supporting_points=plan.supporting_points,
+            media_context=context,
+            revision_instruction=revision,
+        )
+        return self.chat.ask(prompt, Written, check=lambda r: check_text(s, r)).text
+
+
+class VisualTranslator:
+    def __init__(self, chat):
+        self.chat = chat
+
+    def translate(self, s, plan, text, revision, cues=()):
+        if self.chat.cfg.mock_llm:
+            return Script(
+                image_prompt="Flat editorial illustration, no text, no watermark",
+                negative_prompt=DEFAULT_NEG,
+                video_motion_prompt=MOTION,
+            )
+        prompt = render(
+            "04_visual_translator",
+            **plan.model_dump(),
+            language=s.language,
+            text=text,
+            revision_instruction=revision,
+        )
+        prompt += "\n事实白名单：" + s.background.model_dump_json() + cue_prompt(cues)
+        return self.chat.ask(prompt, Script, check=check_prompt)
+
+
+class CoModalExecutor:
+    def __init__(self, chat, kb, work, adaptive=False):
+        self.adaptive = adaptive
+        self.generation_log = []
+        self.cues = []
+        self.rejected = None
+        self.chat, self.kb, self.work = chat, kb, work
+        self.writer = MediaAnchoredWriter(chat)
+        self.translator = VisualTranslator(chat)
+        self.t2i, self.i2v = T2IEngine(chat.cfg), I2VEngine(chat.cfg)
+
+    def zero_shot(self, s):
+        if self.chat.cfg.mock_llm:
+            result = ZeroShot(text=mock_text(s), image_prompt="Editorial illustration without text")
+        else:
+
+            def validate(row):
+                check_text(s, row)
+                check_prompt(row)
+
+            result = self.chat.ask(render("00_zero_shot", **inputs(s)), ZeroShot, check=validate)
+        return Draft(
+            result.text,
+            self.t2i.generate(result.image_prompt, self.work / "0.png"),
+            prompt=result.image_prompt,
+        )
+
+    def generate_text_and_image(self, s, parsed, bundle, plan, n=0, prev=None, critique=None):
+        item = next((r for r in bundle.images if r.media_id == plan.selected_media_id), None)
+        video = next((r for r in bundle.videos if r.media_id == plan.selected_video_id), None)
+        if prev and not critique.text_needs_fix:
+            text = prev.text
+        else:
+            text = self.revise_text(s, parsed, plan, item or video, prev, critique)
+        if plan.image_route == "RETRIEVE_DISPLAY":
+            return Draft(text, safe_path(self.kb, item.media_path) if item else None, item)
+        if self.adaptive:
+            if prev and prev.item:
+                self.rejected = prev.item
+            self.cues = visual_evidence(s, bundle.images, self.rejected)
+        return self.revise_image(s, plan, text, n, critique)
+
+    def revise_text(self, s, parsed, plan, item, prev, critique):
+        revision = (
+            ""
+            if not prev
+            else dict(
+                previous=prev.text,
+                reason=critique.reason,
+                feedback=critique.critique_text,
+                facts=critique.factual_violations,
+                actual_stance=critique.blind_text_stance,
+                previous_image=prev.prompt,
+            )
+        )
+        return self.writer.write_media_anchored(s, parsed, plan, item, revision)
+
+    def revise_image(self, s, plan, text, n, critique):
+        revision = "" if not critique else f"{critique.reason}: {critique.critique_media}"
+        count = self.chat.cfg.generation_candidates
+        scripts = {}
+        images = {}
+        for slot in range(1, count + 1):
+            instruction = revision
+            if count > 1:
+                previous = [script.image_prompt for script in scripts.values()]
+                instruction += (
+                    f" 第 {slot}/{count} 个候选。保持事实不变，用不同构图体现同一切入点。已有画面："
+                    + json.dumps(previous, ensure_ascii=False)
+                )
+            script = self.translator.translate(s, plan, text, instruction, self.cues)
+            scripts[slot] = script
+            images[slot] = self.t2i.generate(
+                script.image_prompt, self.work / f"{n}-{slot}.png", script.negative_prompt
+            )
+        winner, report = (
+            select(self.chat, s, text, images) if count > 1 else (1, {"selection": "single"})
+        )
+        self.generation_log.append(
+            dict(
+                draft=n,
+                reference_ids=[c["media_id"] for c in self.cues],
+                prompts=[script.image_prompt for script in scripts.values()],
+                winner=winner,
+                **report,
+            )
+        )
+        best = scripts[winner]
+        return Draft(text, images[winner], prompt=best.image_prompt, motion=best.video_motion_prompt)
+
+    def produce_video(self, plan, bundle, draft, mode):
+        if mode in ("pure_retrieval", "full_adaptive"):
+            item = next((r for r in bundle.videos if r.media_id == plan.selected_video_id), None)
+            if item:
+                return safe_path(self.kb, item.media_path), item
+            if mode == "pure_retrieval":
+                return None, None
+        return self.i2v.generate(draft.path, self.work / "video.mp4", draft.motion), None

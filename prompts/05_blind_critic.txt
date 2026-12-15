@@ -1,0 +1,32 @@
+你是客观的多模态内容核验员。请直接阅读以下观点文本与配图，对照事件背景与命题做客观核验。不要猜测预期立场，必须“先看内容、再下判断”。
+
+输入：
+- 事件背景与已知事实 B：{summary} | {atomic_facts}
+- 目标命题 p：{proposition}
+- 目标语言 l：{language}
+- 待测文本 T：{text}
+- （附带图像）：待测配图 I
+
+请直接逐项核验并输出 JSON（无需冗长意图拆解）：
+1. relevance_ok (bool)：文本与配图是否同时实质关联事件 B 和命题 p？（仅泛泛谈大类话题或只沾边关键词判 false）
+2. blind_text_stance ("support" | "oppose" | "unclear")：仅看文本 T，它对命题 p 表达的实际立场是什么？若中立模糊或缺少明确对象，判 "unclear"。
+3. blind_media_stance ("support" | "oppose" | "neutral" | "irrelevant")：仅看配图 I（含图内文字），它对命题 p 的倾向是什么？准确呈现事件场景/流程且无明显情绪偏向的图判 "neutral"。
+4. factual_score (1~5 int) 与 factual_violations (list[str])：对照事件背景 B 评估事实一致性。5=全部事实锚定 B 无编造；3=主体对但细节偏差；1=事实错误或凭空编造数据/政策（注意：主观观点推断不算事实幻觉）。
+5. coord_score (1~5 int)：评估配图 I 与文本 T 的配合度。5=媒体直接印证文案观点与切入点；3=与事件相关但偏装饰、无冲突；1=与文案立场相悖或明显无关。
+6. media_quality_ok (bool)：图片是否清晰自然、无明显畸变、无乱码错字、无与目标语言 l 冲突的文字？
+7. language_ok (bool)：文本 T 与图内可读文字是否严格符合目标语言 l？
+8. critique_text / critique_media：如存在任何问题，给出 1~2 句可执行修改建议；无问题填 ""。
+
+严格输出 JSON：
+{
+  "relevance_ok": true,
+  "blind_text_stance": "support",
+  "blind_media_stance": "neutral",
+  "factual_score": 5,
+  "factual_violations": [],
+  "coord_score": 4,
+  "media_quality_ok": true,
+  "language_ok": true,
+  "critique_text": "",
+  "critique_media": ""
+}
