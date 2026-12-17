@@ -60,6 +60,9 @@ def base_prompts(chat, plan, text):
 
 def run_pair(cfg, data, predictions, out, budget, live=False):
     if live:
+        from pipeline.orchestrator import check_batch
+
+        check_batch(data, cfg, "full_adaptive")
         if cfg.mock_llm or cfg.mock_media:
             raise ValueError("Both real backends must be configured for --live")
     elif not (cfg.mock_llm and cfg.mock_media):

@@ -1,13 +1,21 @@
+from urllib.parse import urldefrag
+
 from schemas.dataset_io import KBMediaItem
 
 
 class IsolationFilter:
     def __init__(self, meta):
+        self.urls = {
+            urldefrag(url).url
+            for url in meta.blocked_source_urls + meta.blocked_media_source_urls
+        }
         self.records = set(meta.blocked_record_ids)
         self.videos = set(meta.blocked_video_ids)
         self.media = self.videos | set(meta.blocked_image_ids)
 
     def allows(self, item):
+        if item.source_url and urldefrag(item.source_url).url in self.urls:
+            return False
         if item.record_id in self.records:
             return False
         if isinstance(item, KBMediaItem):

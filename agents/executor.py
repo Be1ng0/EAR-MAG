@@ -63,9 +63,11 @@ def check_text(s, result):
         raise ValueError("请遵守指定语言及长度限制")
 
 
-def check_prompt(result):
+def check_prompt(result, language=None):
     if re.search(r"\b(supporting|opposing|opinion|protesting)\b", result.image_prompt, re.IGNORECASE):
         raise ValueError("Use concrete subjects, no abstract stance terms")
+    if language == "en" and re.search("[一-鿿]", result.image_prompt):
+        raise ValueError("English tasks must not include Chinese characters in image_prompt")
     if isinstance(result, Script) and len(result.video_motion_prompt.split()) > 20:
         raise ValueError("Motion must be at most 20 words")
 
@@ -105,13 +107,15 @@ class VisualTranslator:
             revision_instruction=revision,
         )
         prompt += "\n事实白名单：" + s.background.model_dump_json() + cue_prompt(cues)
+        if s.language == "en":
+            prompt += "\n目标输出语言为英文（en）：image_prompt 必须纯英文且严禁任何汉字，画面禁止出现中文文字或中文标签。"
         if self.chat.cfg.mock_llm:
             return Script(
                 image_prompt="Flat editorial illustration, no text, no watermark",
                 negative_prompt=DEFAULT_NEG,
                 video_motion_prompt=MOTION,
             )
-        return self.chat.ask(prompt, Script, check=check_prompt)
+        return self.chat.ask(prompt, Script, check=lambda r: check_prompt(r, language=s.language))
 
 
 class CoModalExecutor:
@@ -120,10 +124,18 @@ class CoModalExecutor:
         self.generation_log = []
         self.cues = []
         self.rejected = None
+        self.rejected_items = []
         self.chat, self.kb, self.work = chat, kb, work
         self.writer = MediaAnchoredWriter(chat)
         self.translator = VisualTranslator(chat)
         self.t2i, self.i2v = T2IEngine(chat.cfg), I2VEngine(chat.cfg)
+
+    def reject_item(self, item):
+        if item is None:
+            return
+        self.rejected = item
+        if all(r.media_id != item.media_id for r in self.rejected_items):
+            self.rejected_items.append(item)
 
     @stage("zero")
     def zero_prompt(self, s):
@@ -134,7 +146,7 @@ class CoModalExecutor:
 
             def validate(row):
                 check_text(s, row)
-                check_prompt(row)
+                check_prompt(row, language=s.language)
 
             result = self.chat.ask(prompt, ZeroShot, check=validate)
         return result
@@ -158,8 +170,19 @@ class CoModalExecutor:
             return Draft(text, safe_path(self.kb, item.media_path) if item else None, item)
         if self.adaptive:
             if prev and prev.item:
-                self.rejected = prev.item
-            self.cues = visual_evidence(s, bundle.images, self.rejected)
+                self.reject_item(prev.item)
+            if plan.visual_decision == "text_only_generate":
+                self.cues = []
+            else:
+                self.cues = visual_evidence(
+                    s,
+                    bundle.images,
+                    self.rejected_items or self.rejected,
+                    preferred_ids=plan.reference_media_ids or None,
+                    aspect=plan.chosen_aspect,
+                    chat=self.chat,
+                    kb_root=self.kb,
+                )
         return self.revise_image(s, plan, text, n, critique)
 
     def revise_text(self, s, parsed, plan, item, prev, critique):
@@ -173,12 +196,16 @@ class CoModalExecutor:
                 facts=critique.factual_violations,
                 actual_stance=critique.blind_text_stance,
                 previous_image=prev.prompt,
+                error_sources=getattr(critique, "error_sources", []),
             )
         )
         return self.writer.write_media_anchored(s, parsed, plan, item, revision)
 
     def revise_image(self, s, plan, text, n, critique):
         revision = "" if not critique else f"{critique.reason}: {critique.critique_media}"
+        error_sources = getattr(critique, "error_sources", [])
+        if error_sources:
+            revision += "\n请针对这些错误调整画面：" + json.dumps(error_sources, ensure_ascii=False)
         count = self.chat.cfg.generation_candidates
         scripts = {}
         images = {}

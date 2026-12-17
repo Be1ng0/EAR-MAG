@@ -7,6 +7,7 @@ import numpy as np
 from rank_bm25 import BM25Plus
 
 from backends import openlux
+from backends.clip_local import load_clip
 from pipeline.observer import note, stage
 from schemas.dataset_io import KBMediaItem, KBTextItem, read_rows, safe_path, unique
 
@@ -31,8 +32,15 @@ def cosine(a, b):
 
 
 def rank(cfg, items, query, limit, sample):
+    ranked, _, _ = rank_with_scores(cfg, items, query, limit, sample)
+    return ranked
+
+
+def rank_with_scores(
+    cfg, items, query, limit, sample, *, kb_root=None, clip_scorer=None
+) -> tuple[list, dict[str, float], str]:
     if not items:
-        return []
+        return [], {}, "lexical"
     docs = [
         r.text if isinstance(r, KBTextItem) else " ".join([r.visual_caption, r.ocr_text, *r.tags])
         for r in items
@@ -54,23 +62,43 @@ def rank(cfg, items, query, limit, sample):
     else:
         sim = np.array([cosine(Counter(q), Counter(doc)) for doc in words])
     scores = 0.65 * bm / max(float(max(bm)), 1e-9) + 0.35 * sim
+    scorer_name = "lexical"
+    if kb_root is not None:
+        images = [
+            (i, safe_path(kb_root, item.media_path))
+            for i, item in enumerate(items)
+            if isinstance(item, KBMediaItem) and item.media_type != "video"
+        ]
+        if images and clip_scorer is None and cfg.clip_dir and not (cfg.mock_llm and cfg.mock_media):
+            try:
+                clip_scorer = load_clip(cfg.clip_dir)
+            except (ImportError, ValueError, OSError):
+                pass
+        if clip_scorer is not None:
+            weight = cfg.visual_vector_weight
+            for i, path in images:
+                if path.is_file():
+                    clip_cos, _ = clip_scorer.encode(query, path)
+                    visual_similarity = (max(-1.0, min(1.0, float(clip_cos))) + 1.0) / 2.0
+                    scores[i] = (1.0 - weight) * scores[i] + weight * visual_similarity
+                    scorer_name = "clip_hybrid"
     for i, item in enumerate(items):
         hint = item.stance_by_proposition.get(sample.proposition, getattr(item, "stance_hint", None))
         if hint in ("support", "oppose"):
             scores[i] += 0.25 if hint == sample.stance else -0.4
     order = np.argsort(-scores, kind="stable")[:limit]
+    hits = [
+        dict(id=getattr(items[i], "media_id", items[i].record_id), score=float(scores[i])) for i in order
+    ]
     note(
         "rankings",
         dict(
             query=query,
             size=len(items),
-            hits=[
-                dict(id=getattr(items[i], "media_id", items[i].record_id), score=float(scores[i]))
-                for i in order
-            ],
+            hits=hits,
         ),
     )
-    return [items[i] for i in order]
+    return [items[i] for i in order], {hit["id"]: hit["score"] for hit in hits}, scorer_name
 
 
 @dataclass
@@ -79,6 +107,8 @@ class Bundle:
     images: list[KBMediaItem] = field(default_factory=list)
     videos: list[KBMediaItem] = field(default_factory=list)
     leakage_check_passed: bool = False
+    image_scores: dict[str, float] = field(default_factory=dict)
+    visual_scorer: str = "lexical"
 
     @property
     def media(self):
@@ -95,7 +125,7 @@ class StrictIsolatedRetriever:
             self.index[row.event_id].append(row)
 
     @stage("retrieve")
-    def retrieve(self, sample, parsed, enable_web=False):
+    def retrieve(self, sample, parsed, enable_web=False, *, clip_scorer=None):
         cfg = self.cfg
         guard = IsolationFilter(sample.isolation_meta)
         texts, images, videos = [], [], []
@@ -111,6 +141,9 @@ class StrictIsolatedRetriever:
 
         include(self.index.get(sample.event_id, []))
         tq, vq = parsed.text_evidence_query, parsed.visual_intent_query
+        aspect = (getattr(parsed, "stance_aspect", None) or "").strip()
+        if aspect and aspect not in vq:
+            vq = f"{vq} {aspect}"
         if enable_web and (
             len(images) < 2
             or len(texts) < 2
@@ -129,10 +162,16 @@ class StrictIsolatedRetriever:
                     )
                 ]
             )
+        ranked_texts = rank(cfg, texts, tq, cfg.top_k_text, sample)
+        ranked_images, image_scores, visual_scorer = rank_with_scores(
+            cfg, images, vq, cfg.top_k_image, sample, kb_root=self.root, clip_scorer=clip_scorer
+        )
         bundle = Bundle(
-            rank(cfg, texts, tq, cfg.top_k_text, sample),
-            rank(cfg, images, vq, cfg.top_k_image, sample),
-            rank(cfg, videos, vq, cfg.top_k_video, sample) if cfg.enable_video else [],
+            texts=ranked_texts,
+            images=ranked_images,
+            videos=rank(cfg, videos, vq, cfg.top_k_video, sample) if cfg.enable_video else [],
+            image_scores=image_scores,
+            visual_scorer=visual_scorer,
         )
         bundle.leakage_check_passed = guard.audit(bundle.texts + bundle.media)
         return bundle

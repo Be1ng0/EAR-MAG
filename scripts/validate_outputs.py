@@ -28,6 +28,13 @@ def require(ok, message):
         raise ValueError(message)
 
 
+LEGACY_REASONS = {
+    "FALLBACK_TO_GENERATE": {"retrieved_image_low_coordination_or_quality"},
+    "REVISE_MEDIA_ONLY": {"generated_media_defect"},
+    "REVISE_TEXT_ONLY": {"text_stance_fact_or_relevance_defect"},
+}
+
+
 def audit_history(row):
     t = row.routing_telemetry
     history = row.trace.critic_history
@@ -40,8 +47,26 @@ def audit_history(row):
     require(history[0].route == t.image_initial_route, "initial route")
     fallback = None
     for n, entry in enumerate(history, 1):
-        verdict = decide_action(entry, row.stance, entry.route)
-        require(all(getattr(entry, k) == v for k, v in verdict.model_dump().items()), "verdict")
+        has_alt = (
+            entry.route == "RETRIEVE_DISPLAY"
+            and entry.action == "SWITCH_RETRIEVED_IMAGE"
+            and n < len(history)
+        )
+        verdict = decide_action(entry, row.stance, entry.route, has_alternative_retrieved=has_alt)
+        reason_ok = entry.reason == verdict.reason or (
+            entry.action == verdict.action and entry.reason in LEGACY_REASONS.get(verdict.action, set())
+        )
+        require(
+            entry.action == verdict.action
+            and entry.text_needs_fix == verdict.text_needs_fix
+            and entry.media_needs_fix == verdict.media_needs_fix
+            and reason_ok,
+            "verdict",
+        )
+        require(
+            not entry.error_sources or entry.error_sources == verdict.error_sources,
+            "verdict error_sources",
+        )
         require(
             entry.round == n and entry.score == compute_composite_score(entry, row.stance), "round/score"
         )
@@ -61,7 +86,7 @@ def audit_history(row):
     require(t.internal_critic_passed or not row.output.video_path, "unapproved video")
 
 
-def audit(row, sample, mode, exp, kb, texts, media, video_enabled=None):
+def audit(row, sample, mode, exp, kb, texts, media, video_enabled=None, allow_incomplete=False):
     t, o, tr = row.routing_telemetry, row.output, row.trace
     require(
         row.method == mode and all(getattr(row, k) == getattr(sample, k) for k in Identity.model_fields),
@@ -94,7 +119,7 @@ def audit(row, sample, mode, exp, kb, texts, media, video_enabled=None):
     if mode in ("always_generate", "zero_shot"):
         require(
             t.image_initial_route == "PLAN_GENERATE"
-            and o.image_source == "generated"
+            and o.image_source in (("generated", "none") if allow_incomplete else ("generated",))
             and o.video_source != "retrieved",
             "generation baseline",
         )
@@ -105,10 +130,13 @@ def audit(row, sample, mode, exp, kb, texts, media, video_enabled=None):
             and o.video_source in ("none", "retrieved"),
             "retrieval baseline",
         )
-    else:
+    elif not allow_incomplete:
         require(o.image_path is not None, "missing image")
-    require((t.image_final_route == "PLAN_GENERATE") == (o.image_source == "generated"), "image route")
-    require((o.image_source == "generated") == bool(tr.image_prompt), "image prompt")
+    if o.image_path or not allow_incomplete:
+        require(
+            (t.image_final_route == "PLAN_GENERATE") == (o.image_source == "generated"), "image route"
+        )
+        require((o.image_source == "generated") == bool(tr.image_prompt), "image prompt")
     require((o.video_source == "i2v_generated") == bool(tr.video_motion_prompt), "motion prompt")
     require(
         {"retrieved": "RETRIEVE_VIDEO", "i2v_generated": "I2V_FROM_IMAGE", "none": "NONE"}.get(
@@ -129,6 +157,8 @@ def audit(row, sample, mode, exp, kb, texts, media, video_enabled=None):
         if not rel:
             continue
         file = safe_path(exp.parent.parent, rel)
+        if allow_incomplete and kind == "image" and not file.is_file():
+            continue
         require(
             file.is_file()
             and file.parent == (exp / mode / (kind + "s")).resolve()
@@ -144,8 +174,12 @@ def audit(row, sample, mode, exp, kb, texts, media, video_enabled=None):
                 "retrieval changed media",
             )
         if kind == "image":
-            with Image.open(file) as image:
-                image.verify()
+            try:
+                with Image.open(file) as image:
+                    image.verify()
+            except (OSError, SyntaxError):
+                if not allow_incomplete:
+                    raise
         else:
             duration = check_video(file)
             if source == "i2v_generated":
@@ -181,7 +215,7 @@ def summarize(rows):
     )
 
 
-def validate(data, exp, mode):
+def validate(data, exp, mode, *, allow_incomplete=False):
     samples = unique(read_rows(data / "eval_dataset.jsonl", EvalSample))
     require(samples, "empty evaluation set")
     kb = data / "internal_media_kb"
@@ -190,12 +224,15 @@ def validate(data, exp, mode):
         texts = unique(read_rows(kb / "kb_text.jsonl", KBTextItem), "record_id")
         media = unique(read_rows(kb / "kb_media.jsonl", KBMediaItem), "media_id")
     rows = unique(read_rows(exp / f"predictions_{mode}.jsonl", PredictionOutput))
-    require(rows.keys() == samples.keys(), f"Sample ID mismatch: {rows.keys() ^ samples.keys()}")
+    if allow_incomplete:
+        require(rows.keys() <= samples.keys(), "Unknown sample IDs")
+    else:
+        require(rows.keys() == samples.keys(), f"Sample ID mismatch: {rows.keys() ^ samples.keys()}")
     manifest = exp / f"manifest_{mode}.json"
     enabled = json.loads(manifest.read_text())["config"]["enable_video"] if manifest.exists() else None
     for key, row in rows.items():
         try:
-            audit(row, samples[key], mode, exp, kb, texts, media, enabled)
+            audit(row, samples[key], mode, exp, kb, texts, media, enabled, allow_incomplete)
         except Exception as exc:
             raise ValueError(f"{mode}/{key}: {exc}") from exc
     return rows

@@ -13,6 +13,7 @@ class Config(Strict):
     provider: Literal["generic", "openlux"] = "generic"
     generation_candidates: Literal[1, 3, 9] = 1
     clip_dir: Nonempty | None = None
+    visual_vector_weight: float = Field(default=0.35, ge=0.0, le=1.0)
     mock_llm: bool
     mock_media: bool
     enable_video: bool

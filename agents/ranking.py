@@ -1,7 +1,12 @@
+from typing import Literal
+
 import numpy as np
 from pydantic import Field
 
 from schemas.dataset_io import Strict
+
+StanceRelation = Literal["aligned", "neutral", "conflict"]
+STANCE_RELATION_SCORE = {"aligned": 1.0, "neutral": 0.8, "conflict": 0.0}
 
 
 class Candidate(Strict):
@@ -12,6 +17,13 @@ class Candidate(Strict):
     stance_image: bool
     stance_caption: bool
     image_embedding: list[float] = Field(min_length=1)
+    stance_relation: StanceRelation | None = None
+
+
+def _stance_score(item: Candidate) -> float:
+    if item.stance_relation is not None:
+        return STANCE_RELATION_SCORE[item.stance_relation]
+    return (item.stance_image + item.stance_caption) / 2
 
 
 def rerank(items):
@@ -30,7 +42,7 @@ def rerank(items):
             (
                 (1 + r.clip_cosine) / 2
                 + (r.target_image + r.target_caption) / 2
-                + (r.stance_image + r.stance_caption) / 2
+                + _stance_score(r)
             )
             / 3
             for r in items

@@ -14,6 +14,8 @@ PAGES = ["实验控制台", "Agent 调试", "四模式对比", "实验历史"]
 DATA_NAMES = {
     "synthetic": "图书馆预约 · 虚构样例",
     "bus_pilot": "杭州公交 · 本地库",
+    "paper_20261215_kb": "论文评测 · 24事件完整库",
+    "paper_20261215": "论文评测 · 2026-12-15",
     "mock": "多事件 · 本地库",
 }
 SS = st.session_state
@@ -72,13 +74,17 @@ def sidebar(sources):
         st.divider()
         st.markdown("**新实验配置**")
         names = list(sources)
+        default = next((name for name in ("bus_pilot", "paper_20261215_kb") if name in sources), names[0])
         key = st.selectbox(
             "事件库",
             names,
-            index=names.index("bus_pilot") if "bus_pilot" in names else 0,
+            index=names.index(default),
             format_func=lambda k: DATA_NAMES.get(k, k),
         )
         data = sources[key]
+        missing_kb = (data / "batch.json").exists() and not load(data / "batch.json")["kb_ready"]
+        if missing_kb:
+            st.warning("缺少独立检索库。可离线调试全部模式，真实调用仅开放 zero_shot。")
         samples = list(read_rows(data / "eval_dataset.jsonl", EvalSample))
         if not samples:
             st.error("数据集中没有可运行样本。")
@@ -99,12 +105,14 @@ def sidebar(sources):
             if len(cases) > 1
             else cases[0]
         )
+        live = st.toggle("使用 OpenLux", value=False)
         mode = st.selectbox(
             "实验模式",
-            ["full_adaptive", "zero_shot", "pure_retrieval", "always_generate", "all"],
+            ["zero_shot"]
+            if live and missing_kb
+            else ["full_adaptive", "zero_shot", "pure_retrieval", "always_generate", "all"],
             format_func=lambda m: MODES_ZH.get(m, "全部四种模式"),
         )
-        live = st.toggle("使用 OpenLux", value=False)
         if live:
             st.warning("真实调用将发送事件片段与图片，可能产生费用。")
         else:

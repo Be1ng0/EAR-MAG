@@ -1,7 +1,9 @@
+import re
+from itertools import islice
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 Nonempty = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 Stance = Literal["support", "oppose"]
@@ -22,22 +24,48 @@ class IsolationMeta(Strict):
     blocked_record_ids: list[Nonempty]
     blocked_image_ids: list[Nonempty]
     blocked_video_ids: list[Nonempty] = []
+    blocked_source_urls: list[Nonempty] = []
+    blocked_media_source_urls: list[Nonempty] = []
 
 
-class Identity(Strict):
+def infer_language(summary: str, proposition: str) -> Language:
+    # Ignore dates and punctuation. Chinese openings can start with names like iPhone Duo.
+    letters = re.finditer(r"[A-Za-z一-鿿]", summary + proposition)
+    prefix = [match[0] for match in islice(letters, 16)]
+    if not prefix:
+        raise ValueError("事件背景和命题中缺少可识别的中文或英文")
+    han = sum(not char.isascii() for char in prefix)
+    return "zh" if han >= 2 or han == len(prefix) else "en"
+
+
+class TaskIdentity(Strict):
     sample_id: str = Field(pattern=r"^[\w-][\w.-]{0,159}$")
     event_id: Nonempty
     subset: Subset
-    language: Language
     proposition: Nonempty
     stance: Stance
 
 
-class EvalSample(Identity):
+class Identity(TaskIdentity):
+    language: Language
+
+
+class EvalSample(TaskIdentity):
     background: EventBackground
     aspect_hint: str | None = None
     statement_type: Literal["opinion"] = "opinion"
     isolation_meta: IsolationMeta
+
+    @model_validator(mode="before")
+    @classmethod
+    def discard_legacy_language(cls, data):
+        if isinstance(data, dict) and "language" in data:
+            return {key: value for key, value in data.items() if key != "language"}
+        return data
+
+    @property
+    def language(self) -> Language:
+        return infer_language(self.background.summary, self.proposition)
 
 
 class KBTextItem(Strict):

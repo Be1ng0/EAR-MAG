@@ -437,14 +437,6 @@
       "title": "Subset",
       "type": "string"
     },
-    "language": {
-      "enum": [
-        "zh",
-        "en"
-      ],
-      "title": "Language",
-      "type": "string"
-    },
     "proposition": {
       "minLength": 1,
       "title": "Proposition",
@@ -456,6 +448,14 @@
         "oppose"
       ],
       "title": "Stance",
+      "type": "string"
+    },
+    "language": {
+      "enum": [
+        "zh",
+        "en"
+      ],
+      "title": "Language",
       "type": "string"
     },
     "method": {
@@ -485,9 +485,9 @@
     "sample_id",
     "event_id",
     "subset",
-    "language",
     "proposition",
     "stance",
+    "language",
     "method",
     "output",
     "routing_telemetry",

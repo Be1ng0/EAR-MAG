@@ -1,19 +1,25 @@
-你是多模态观点帖总策划兼展示/生成路由器。请根据已知事实、检索到的真实用户痛点与候选真图信息，制定图文协同方案并决策走「检索展示」还是「规划生成」。
+你是多模态观点帖总策划兼展示/生成路由器。请根据已知事实、检索到的真实用户痛点与候选真图信息（若附带候选图片，请直接结合真实画面评估清晰度、水印程度与适用性），制定图文协同方案并完成三路视觉价值决策。
 
 输入：
 - 已知事实：{atomic_facts}
 - 禁止编造：{forbidden_assumptions}
-- 命题：{proposition} | 目标立场：{stance} | 语言：{language}
+- 命题：{proposition} | 目标立场：{stance}
 - 外部切入点：{aspect_hint}
 - 检索到的非测试真实论据/痛点：{retrieved_texts}
 - 候选真实图片/视频帧列表：{retrieved_images_json}
 - 是否允许检索直接展示（allow_retrieve_display）：{allow_retrieve_display}
 
-路由规则（严格执行）：
-1. 如果 allow_retrieve_display == false，必须选择 "PLAN_GENERATE"。
-2. 如果 allow_retrieve_display == true：
-   - 仅当候选池中存在【画面清晰、无无关广告水印、直接关联本事件、且画面倾向与 {stance} 一致或为客观准确中性场景】的真图时，优先选择 "RETRIEVE_DISPLAY" 并填好 selected_media_id。
-   - 若无合适候选图、候选图含明显反向立场文字/情绪、或本切入点需要清晰解释机制流程，则选择 "PLAN_GENERATE"。
+水印分级与素材资格说明：
+- none / minor_watermark（无水印或边角小水印）：can_direct_display=true 时可直接展示，也可作为生成参考；
+- moderate_watermark（或旧标签 watermark，中等水印）：不可直接展示，但若画面主体与事件强相关且无立场冲突（can_use_as_reference=true），可作为生成参考提取物体与构图线索；
+- severe_watermark（大面积遮挡水印）/ unusable / advertisement / 立场冲突：既不可直接展示，也不可作为视觉参考。
+
+三路价值决策规则（严格执行）：
+1. 若 allow_retrieve_display == false，必须走 image_route="PLAN_GENERATE"、visual_decision="text_only_generate"、reference_media_ids=[]。
+2. 若 allow_retrieve_display == true，按以下三路价值判断选择：
+   - 路径 A（direct_display -> image_route="RETRIEVE_DISPLAY"）：候选池中存在 can_direct_display=true、画面清晰自然、水印为 none/minor_watermark、直接关联本事件与切入点且不与 {stance} 冲突的真图时，优先直接展示，填写 selected_media_id，visual_decision="direct_display"，reference_media_ids=[]。
+   - 路径 B（reference_guided -> image_route="PLAN_GENERATE"）：无适合直接展示的真图（例如候选图含 moderate_watermark 水印、或本切入点更需要定制机制/对比构图），但存在 can_use_as_reference=true 且包含真实事件物体/场景结构线索的参考图时，选择规划生成，设 visual_decision="reference_guided"，并在 reference_media_ids 中填入 1~2 个合规参考图 ID（严禁填入被过滤或无关图）。
+   - 路径 C（text_only_generate -> image_route="PLAN_GENERATE"）：候选池无任何有价值的合规参考图（如仅有海报、广告、无关图、严重水印或立场冲突图）时，选择纯文本规划生成，设 visual_decision="text_only_generate"，reference_media_ids=[]。
 3. 无论走哪条路，都必须锁定一个具体的切入点 chosen_aspect（严禁喊“我支持/反对XX”的空洞口号），并尽量吸收 retrieved_texts 中的真实大众痛点。
 4. 若走 PLAN_GENERATE，从 ["mechanism", "scene", "reinforce", "neutral_ground"] 中选 1 个最能直接印证文案观点（冲 M4=4~5 分）的视觉关系。
 
@@ -22,7 +28,9 @@
   "chosen_aspect": "...",
   "supporting_points": ["结合已知事实的具体论据1", "论据2"],
   "image_route": "RETRIEVE_DISPLAY 或 PLAN_GENERATE",
-  "selected_media_id": "若走检索展示则填 media_id，否则 null",
+  "visual_decision": "direct_display / reference_guided / text_only_generate",
+  "selected_media_id": "若走 direct_display 则填 media_id，否则 null",
+  "reference_media_ids": ["若走 reference_guided 则填 1~2 个合规参考图 media_id，否则 []"],
   "route_reason": "...",
   "visual_relation": "mechanism / scene / reinforce / neutral_ground（检索展示填 null）",
   "visual_concept": "若走规划生成，用 1~2 句描述具体可画的画面构想（禁抽象立场词）"

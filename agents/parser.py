@@ -15,6 +15,8 @@ class Parsed(Strict):
     text_evidence_query: Nonempty
     visual_intent_query: Nonempty
     style_seed: Nonempty
+    stance_aspect: str | None = None
+    stance_arguments: list[str] = Field(default_factory=list)
 
 
 def inputs(s):
@@ -23,7 +25,9 @@ def inputs(s):
         known_facts=s.background.known_facts,
         proposition=s.proposition,
         stance=s.stance,
+        # Keep the computed value available to saved templates from earlier runs.
         language=s.language,
+        writing_rule="用中文写 60 至 160 字" if s.language == "zh" else "用英文写 40 至 95 词",
         aspect_hint=s.aspect_hint,
     )
 
@@ -40,12 +44,23 @@ class ConstraintQueryParser:
         facts = bg.known_facts or [bg.summary]
         prompt = render("01_parser", **inputs(sample), examples=examples, style=style)
         if cfg.mock_llm:
+            stance_label = (
+                {"support": "支持", "oppose": "反对"}
+                if sample.language == "zh"
+                else {"support": "Case for", "oppose": "Case against"}
+            )[sample.stance]
+            hint = (sample.aspect_hint or "").strip()
+            position = f"{stance_label} {sample.proposition}"
+            aspect = hint or f"{facts[0]} ({position})"
+            evidence_query = f"{sample.proposition} {hint}" if hint else aspect
             return Parsed(
                 atomic_facts=facts[:6],
                 forbidden_assumptions=["未公布数字", "虚构日期", "杜撰结果"],
-                text_evidence_query=sample.proposition + " " + (sample.aspect_hint or ""),
-                visual_intent_query=bg.summary + " " + sample.proposition,
+                text_evidence_query=evidence_query,
+                visual_intent_query=f"{bg.summary} {evidence_query}",
                 style_seed=style,
+                stance_aspect=aspect,
+                stance_arguments=[f"{position} ({fact})" for fact in facts[:2]],
             )
         result = self.chat.ask(prompt, Parsed)
         # Model summaries and retrieved claims cannot expand the fact whitelist.

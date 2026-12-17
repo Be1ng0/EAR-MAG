@@ -43,37 +43,80 @@ def conflict(blind, target):
     return blind.blind_media_stance == ("oppose" if target == "support" else "support")
 
 
-def decide_action(blind, target_stance, current_route, allow_fallback_to_generate=True):
-    opposite = conflict(blind, target_stance)
-    text = (
-        not blind.relevance_ok
-        or blind.blind_text_stance != target_stance
-        or blind.factual_score < 4
-        or bool(blind.factual_violations)
-        or not blind.language_ok
+def diagnose_error_sources(blind, target_stance, current_route) -> list[str]:
+    """Report all defects regardless of the current routing decision."""
+    checks = (
+        ("text_off_topic", not blind.relevance_ok),
+        ("text_stance_mismatch", blind.blind_text_stance != target_stance),
+        ("text_factual_violation", blind.factual_score < 4 or bool(blind.factual_violations)),
+        ("text_language_mismatch", not blind.language_ok),
+        ("media_stance_conflict", conflict(blind, target_stance)),
+        ("media_irrelevant", blind.blind_media_stance == "irrelevant"),
+        ("media_quality_or_watermark", not blind.media_quality_ok),
+        ("cross_modal_mismatch", blind.coord_score < 3),
     )
-    media = (
-        blind.coord_score < 3
-        or opposite
-        or not blind.media_quality_ok
-        or blind.blind_media_stance == "irrelevant"
-    )
+    return [label for label, failed in checks if failed]
+
+
+def _text_defect_reason(blind, target_stance):
+    if not blind.relevance_ok:
+        return "text_off_topic"
+    if blind.blind_text_stance != target_stance:
+        return "text_stance_mismatch"
+    if blind.factual_score < 4 or bool(blind.factual_violations):
+        return "text_factual_defect"
+    if not blind.language_ok:
+        return "text_language_mismatch"
+    return "text_stance_fact_or_relevance_defect"
+
+
+def _media_defect_reason(blind, opposite, *, retrieved=False):
+    prefix = "retrieved_image" if retrieved else "generated_media"
+    if opposite:
+        return f"{prefix}_stance_conflict"
+    if blind.blind_media_stance == "irrelevant":
+        return f"{prefix}_irrelevant"
+    if not blind.media_quality_ok:
+        return f"{prefix}_low_quality"
+    if blind.coord_score < 3:
+        return f"{prefix}_low_coordination"
+    return f"{prefix}_defect"
+
+
+def decide_action(
+    blind,
+    target_stance,
+    current_route,
+    allow_fallback_to_generate=True,
+    has_alternative_retrieved=False,
+):
+    error_sources = diagnose_error_sources(blind, target_stance, current_route)
+    opposite = "media_stance_conflict" in error_sources
+    text = any(source.startswith("text_") for source in error_sources)
+    media = any(source.startswith(("media_", "cross_modal_")) for source in error_sources)
     if not text and not media:
         action, reason = "PASS", "ok"
+    elif current_route == "RETRIEVE_DISPLAY" and media and has_alternative_retrieved:
+        action = "SWITCH_RETRIEVED_IMAGE"
+        reason = _media_defect_reason(blind, opposite, retrieved=True)
     elif current_route == "RETRIEVE_DISPLAY" and media and allow_fallback_to_generate:
         action = "FALLBACK_TO_GENERATE"
-        reason = (
-            "retrieved_image_stance_conflict"
-            if opposite
-            else "retrieved_image_low_coordination_or_quality"
-        )
+        reason = _media_defect_reason(blind, opposite, retrieved=True)
     elif media and not text:
-        action, reason = "REVISE_MEDIA_ONLY", "generated_media_defect"
+        action = "REVISE_MEDIA_ONLY"
+        reason = _media_defect_reason(blind, opposite, retrieved=False)
     elif text and not media:
-        action, reason = "REVISE_TEXT_ONLY", "text_stance_fact_or_relevance_defect"
+        action = "REVISE_TEXT_ONLY"
+        reason = _text_defect_reason(blind, target_stance)
     else:
         action, reason = "FALLBACK_TO_GENERATE", "joint_text_media_defect"
-    return CriticVerdict(action=action, reason=reason, text_needs_fix=text, media_needs_fix=media)
+    return CriticVerdict(
+        action=action,
+        reason=reason,
+        text_needs_fix=text,
+        media_needs_fix=media,
+        error_sources=error_sources,
+    )
 
 
 def compute_composite_score(b, target):

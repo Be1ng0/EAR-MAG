@@ -1,0 +1,19 @@
+# 仅在显式指定此配置时使用真实服务，可能产生费用。
+# B1 第二组闭源模型对照配置（主模型与 openlux.yaml 及 V5 独立裁判均独立）
+extends: base.yaml
+provider: openlux
+mock_llm: false
+mock_media: false
+enable_video: false
+enable_web_search: false
+embedding_model: null
+workers: 1
+sample_retries: 1
+timeout: 300
+generation_candidates: 1
+llm_model: claude-sonnet-4-6
+vlm_critic_model: gemini-3-flash-preview
+t2i_backend: images_api
+t2i_model: gpt-image-2.5-sunburst
+i2v_backend: api
+i2v_model: viduq2-turbo

@@ -11,7 +11,7 @@ from tqdm import tqdm
 
 from backends.llm_vlm import ModelJSONError
 from config import ROOT, Config
-from pipeline.orchestrator import Pipeline
+from pipeline.orchestrator import Pipeline, check_batch
 from schemas.dataset_io import EvalSample, read_rows, safe_path, unique
 from schemas.prediction_io import MODES, PredictionOutput
 
@@ -35,6 +35,8 @@ def modes(mode):
 def manifest(exp, data, cfg, mode):
     exp.mkdir(parents=True, exist_ok=True)
     files = [data / "eval_dataset.jsonl", *sorted((ROOT / "prompts").glob("*.txt"))]
+    if (data / "batch.json").exists():
+        files.append(data / "batch.json")
     if mode != "zero_shot":
         files.extend([data / "internal_media_kb" / s for s in ("kb_text.jsonl", "kb_media.jsonl")])
         if (data / "icl_examples.json").exists():
@@ -130,6 +132,7 @@ def main():
     args = ap.parse_args()
     cfg = Config.load(args.config, **{k: v for k, v in vars(args).items() if k in Config.model_fields})
     exp = experiment(args.exp_name)
+    check_batch(args.data, cfg, args.mode)
     failures = sum(run(cfg, args.data, exp, mode, args.limit) for mode in modes(args.mode))
     if failures:
         raise SystemExit(f"{failures} failures, see {exp}/errors_*.jsonl")

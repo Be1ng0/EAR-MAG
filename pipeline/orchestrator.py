@@ -8,7 +8,7 @@ from pathlib import Path
 from agents.blind_critic import DirectBlindCritic, compute_composite_score, decide_action
 from agents.executor import CoModalExecutor
 from agents.parser import ConstraintQueryParser
-from agents.strategist_router import StrategistRouter
+from agents.strategist_router import StrategistRouter, eligible
 from backends.llm_vlm import Chat
 from pipeline.observer import note, observer
 from retriever.internal_kb import Bundle, StrictIsolatedRetriever
@@ -16,10 +16,31 @@ from schemas.dataset_io import ICLExample, Identity
 from schemas.prediction_io import MODES, PredictionOutput, Round
 
 
+def _next_retrieved_candidate(bundle, sample, current_item, tried_media_ids, rejected_record_ids):
+    excluded_media = set(tried_media_ids)
+    excluded_records = set(rejected_record_ids)
+    if current_item is not None:
+        excluded_media.add(current_item.media_id)
+        excluded_records.add(current_item.record_id)
+    for item in eligible(bundle.images, sample):
+        if item.media_id not in excluded_media and item.record_id not in excluded_records:
+            return item
+    return None
+
+
+def check_batch(data, cfg, mode):
+    batch = Path(data) / "batch.json"
+    if not batch.exists() or mode == "zero_shot" or (cfg.mock_llm and cfg.mock_media):
+        return
+    if not json.loads(batch.read_text())["kb_ready"]:
+        raise ValueError("论文评测缺少独立检索库，请用 --kb 重新导入或仅运行 zero_shot")
+
+
 class Pipeline:
     def __init__(self, cfg, data, exp, mode):
         if mode not in MODES:
             raise ValueError(mode)
+        check_batch(data, cfg, mode)
         self.cfg, self.mode = cfg, mode
         if (
             mode in ("full_adaptive", "always_generate")
@@ -74,7 +95,12 @@ class Pipeline:
                 raise ValueError("Isolation check failed")
             assert bundle.leakage_check_passed is True
             plan = router.plan(
-                s, parsed, bundle, mode != "always_generate", pure=mode == "pure_retrieval"
+                s,
+                parsed,
+                bundle,
+                mode != "always_generate",
+                pure=mode == "pure_retrieval",
+                kb_root=self.kb,
             )
             initial = final = plan.image_route
             draft = executor.generate_text_and_image(s, parsed, bundle, plan)
@@ -82,7 +108,12 @@ class Pipeline:
         passed = False
         if reviewed:
             candidates = []
+            tried_media_ids = set()
+            rejected_record_ids = set()
+            retrieved_switches = 0
             for n in range(1, cfg.max_reflection_rounds + 1):
+                if draft.item is not None:
+                    tried_media_ids.add(draft.item.media_id)
                 blind = critic.blind_evaluate(
                     background=s.background,
                     proposition=s.proposition,
@@ -90,7 +121,21 @@ class Pipeline:
                     text=draft.text,
                     image_path=draft.path,
                 )
-                verdict = decide_action(blind, s.stance, plan.image_route)
+                alt_item = (
+                    _next_retrieved_candidate(
+                        bundle, s, draft.item, tried_media_ids, rejected_record_ids
+                    )
+                    if plan.image_route == "RETRIEVE_DISPLAY"
+                    and n < cfg.max_reflection_rounds
+                    and retrieved_switches < 1
+                    else None
+                )
+                verdict = decide_action(
+                    blind,
+                    s.stance,
+                    plan.image_route,
+                    has_alternative_retrieved=alt_item is not None,
+                )
                 record = Round(
                     **blind.model_dump(),
                     **verdict.model_dump(),
@@ -103,16 +148,54 @@ class Pipeline:
                 candidates.append((record, draft, plan))
                 if record.action == "PASS" or n == cfg.max_reflection_rounds:
                     break
-                if record.action == "FALLBACK_TO_GENERATE":
+                if record.action == "SWITCH_RETRIEVED_IMAGE" and alt_item is not None:
+                    if draft.item is not None:
+                        tried_media_ids.add(draft.item.media_id)
+                        rejected_record_ids.add(draft.item.record_id)
+                        executor.reject_item(draft.item)
+                    retrieved_switches += 1
+                    plan = plan.model_copy(
+                        update=dict(
+                            image_route="RETRIEVE_DISPLAY",
+                            selected_media_id=alt_item.media_id,
+                            visual_decision="direct_display",
+                            reference_media_ids=[],
+                            route_reason=f"switch retrieved image after {record.reason}",
+                        )
+                    )
+                    draft = executor.generate_text_and_image(s, parsed, bundle, plan, n, draft, record)
+                elif record.action == "FALLBACK_TO_GENERATE":
                     if plan.image_route == "RETRIEVE_DISPLAY":
                         fallback = record.reason
-                    plan = router.replan_for_generation(s, parsed, bundle, plan, record, adaptive)
+                        if draft.item is not None:
+                            tried_media_ids.add(draft.item.media_id)
+                            rejected_record_ids.add(draft.item.record_id)
+                            executor.reject_item(draft.item)
+                    plan = router.replan_for_generation(
+                        s,
+                        parsed,
+                        bundle,
+                        plan,
+                        record,
+                        adaptive,
+                        kb_root=self.kb,
+                        rejected=executor.rejected_items,
+                    )
                     draft = executor.generate_text_and_image(s, parsed, bundle, plan, n, draft, record)
                 elif record.action == "REVISE_TEXT_ONLY":
                     text = executor.revise_text(s, parsed, plan, draft.item, draft, record)
                     draft = replace(draft, text=text)
                 else:
                     draft = executor.revise_image(s, plan, draft.text, n, record)
+            if len(candidates) > 1:
+                first = candidates[0][1]
+                snapshots = self.dest / "first_draft"
+                snapshots.mkdir(exist_ok=True)
+                original = snapshots / (s.sample_id + first.path.suffix.lower())
+                shutil.copyfile(first.path, original)
+                (snapshots / (s.sample_id + ".json")).write_text(
+                    json.dumps(dict(text=first.text, image=original.name), ensure_ascii=False)
+                )
             best, draft, plan = max(candidates, key=lambda row: row[0].score)
             best.selected = True
             final = plan.image_route
@@ -160,6 +243,7 @@ class Pipeline:
 
         return PredictionOutput(
             **s.model_dump(include=set(Identity.model_fields)),
+            language=s.language,
             method=mode,
             output=dict(
                 text=draft.text,

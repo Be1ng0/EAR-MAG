@@ -7,6 +7,7 @@ from .dataset_io import Identity, Nonempty, Strict
 Mode = Literal["zero_shot", "pure_retrieval", "always_generate", "full_adaptive"]
 MODES = get_args(Mode)
 ImageRoute = Literal["RETRIEVE_DISPLAY", "PLAN_GENERATE"]
+VisualDecision = Literal["direct_display", "reference_guided", "text_only_generate"]
 Relation = Literal["mechanism", "scene", "reinforce", "neutral_ground"]
 
 
@@ -24,10 +25,17 @@ class BlindEval(Strict):
 
 
 class CriticVerdict(Strict):
-    action: Literal["PASS", "FALLBACK_TO_GENERATE", "REVISE_TEXT_ONLY", "REVISE_MEDIA_ONLY"]
+    action: Literal[
+        "PASS",
+        "SWITCH_RETRIEVED_IMAGE",
+        "FALLBACK_TO_GENERATE",
+        "REVISE_TEXT_ONLY",
+        "REVISE_MEDIA_ONLY",
+    ]
     reason: str
     text_needs_fix: bool
     media_needs_fix: bool
+    error_sources: list[str] = Field(default_factory=list)
 
 
 class Round(BlindEval, CriticVerdict):

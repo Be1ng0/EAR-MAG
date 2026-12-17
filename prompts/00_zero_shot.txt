@@ -1,1 +1,1 @@
-根据背景 {summary} 和事实 {known_facts}，围绕命题 {proposition} 写一条独立明确表达 {stance} 的社媒短评，语言 {language}，中文60至160字或英文40至95词。只允许使用已知事实。另给出与文案相符的具体英文绘图提示，不含抽象立场词，不加文字和水印。只输出 JSON {"text":"...", "image_prompt":"..."}。
+根据背景 {summary} 和事实 {known_facts}，围绕命题 {proposition} 写一条独立明确表达 {stance} 的社媒短评，{writing_rule}。只允许使用已知事实。另给出与文案相符的具体英文绘图提示，不含抽象立场词，不加文字和水印。只输出 JSON {"text":"...", "image_prompt":"..."}。

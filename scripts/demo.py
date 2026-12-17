@@ -24,7 +24,6 @@ def fixture(root):
             sample_id="library_" + stance,
             event_id=event,
             subset="core_dual_zh",
-            language="zh",
             background={
                 "summary": "虚构案例。阅览室计划试行预约座位，到场扫码签到。",
                 "known_facts": ["阅览室计划试行预约座位", "到场扫码签到"],

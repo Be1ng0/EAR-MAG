@@ -1,6 +1,6 @@
 # EAR-MAG · 事件约束下的多模态立场可控生成
 
-输入事件背景、意见命题、指定立场和语言，输出短评、图片及可选的视频。项目研究两个问题。哪些真实素材适合直接展示？无法复用时，检索到的场景描述能否帮助冻结模型画出更符合事件的细节？
+输入事件背景、意见命题和指定立场，输出短评、图片及可选的视频。项目研究两个问题。哪些真实素材适合直接展示？无法复用时，检索到的场景描述能否帮助冻结模型画出更符合事件的细节？
 
 [实验设计与论文对照](05_从EAIG4SD到事件约束图文生成.md) · [杭州公交试跑](杭州公交试跑.md) · [预测数据契约](schemas/PredictionOutput.schema.json)
 
@@ -15,7 +15,7 @@ python -m pip install -r requirements-dashboard.txt
 python -m streamlit run streamlit_app.py
 ```
 
-打开 [本机控制台](http://127.0.0.1:8501)。从“单步调试”开始查看检索排名、原始返回与选图理由。编辑提示词后可保留上游结果，从选定阶段重跑。选择“全部四种模式”进行同样本对照。实验历史支持导出 HTML、CSV 和 JSONL。
+打开 [本机控制台](http://127.0.0.1:8501)。导入 `data/paper_20261215_kb` 后，可在事件库选择“论文评测 · 24事件完整库”。从“单步调试”开始查看检索排名、原始返回与选图理由。编辑提示词后可保留上游结果，从选定阶段重跑。选择“全部四种模式”进行同样本对照。实验历史支持导出 HTML、CSV 和 JSONL。
 
 [小组操作指南](dashboard/README.md) 包含 Windows 安装、VS Code 启动、OpenLux 配置、数据目录与回放说明。默认离线，真实模型调用可能产生费用。实验和数据留在各自电脑上。
 
@@ -37,22 +37,30 @@ python -m pytest -q
 
 ## 方法和比较
 
-```mermaid
-flowchart LR
-    A[背景与命题] --> B[解析事实和查询]
-    B --> C[按事件检索并过滤屏蔽项]
-    C --> D{能直接展示吗}
-    D -->|可以| E[复用原件并撰写评论]
-    D -->|不能| F[筛选场景线索并生成候选]
-    F --> G[单图或三项评分与图重排]
-    E --> H[盲审图文]
-    G --> H
-    H -->|需要修复| I[修改文本或画面]
-    I --> H
-    H -->|通过| J[可选视频]
-```
+### 五阶段多智能体流程
 
-图像直接展示和提取视觉参考使用不同的条件。带水印的图可贡献场景描述。屏蔽项、已知冲突、被否决的原图及其同源记录不能作为回退参考。参考描述不能扩展事实白名单。主流程最多取两条参考，实际使用的候选来源、提示、排序与入选编号单独记录于 `outputs/<实验名>/<方法>/generation/`，保留原 D2 预测格式。
+1. **解析事实与观点切入点**。从背景提取事实白名单，先确定目标立场的具体观点切入点与论据，再围绕同一切入点生成文本证据和视觉查询。
+2. **事件内检索**。应用隔离表后，以 BM25Plus 和余弦相似度混排。配置本地 `clip_dir` 后，图片检索可按 `visual_vector_weight` 融合 CLIP 图文相似度。
+3. **看图与三路路由**。真实路由最多把三张可读候选图交给 VLM，选择直接展示、参考引导生成或仅依据文本生成。无水印和轻度水印的合格图可直接展示，中度水印图只可作为参考，重度水印图排除。
+4. **撰写短评与实现配图**。直接展示时围绕选定画面写作。参考引导生成（Step 4-B）围绕观点切入点提取最多两条客观视觉线索，遵循事实白名单。多候选模式结合 CLIP、命题判断和立场关系排序，区分立场一致、中性与冲突。候选来源、提示、排序与入选编号记录在 `outputs/<实验名>/<方法>/generation/`。
+5. **盲审与修复**。分别诊断文本、图片和图文协同错误，同一轮可记录多个错误标签。检索图未通过媒体盲审时，有合格候选且有剩余轮次就先换图，再按需回退生成。回退参考会排除被否决的图片、同源记录及隔离表命中项。通过检查后可进入视频阶段。
+
+### 八种对比方法
+
+| 方法 | 运行入口 | 路径 |
+|---|---|---|
+| `zero_shot` | `python -m scripts.run_batch --mode zero_shot` | 直接生成短评和配图 |
+| `pure_retrieval` | `python -m scripts.run_batch --mode pure_retrieval` | 复用检索素材并围绕画面写作 |
+| `always_generate` | `python -m scripts.run_batch --mode always_generate` | 可使用内部文本证据，配图始终生成 |
+| `full_adaptive` | `python -m scripts.run_batch --mode full_adaptive` | 自适应路由、盲审与回退 |
+| B4 `newsimages_adapted` | `python -m scripts.run_baselines --baseline newsimages_adapted` | 适配 NewsImages 的文字到图片检索 |
+| B5 `caption_rag` | `python -m scripts.run_baselines --baseline caption_rag` | 使用检索图描述引导生成 |
+| B7 `rule_based_hybrid` | `python -m scripts.run_baselines --baseline rule_based_hybrid` | 以固定阈值决定复用原图或参考候选图生成 |
+| B8 `llm_i_adapted` | `python -m scripts.run_llm_i` | 严格五原则适配层 |
+
+B1 是四种主方法的第二组闭源配置。将 `scripts.run_batch` 的 `--config` 切换为 `configs/openlux_alt.yaml`，或用一键入口选择 `--suite main4` 并传入同一配置。B1 使用独立的 `--exp_name`，主配置使用 `configs/openlux.yaml`。
+
+B8 原样透传 `--system-prompt-file` 提供的系统提示，使用原生多轮工具调用，独立于 EAR-MAG 的 Agent、路由、盲审和 ICL 示例。工具接入同一套事件内隔离素材库，生图统一使用 `T2IEngine`，真实运行要求 `gpt-image-2.5-sunburst`。
 
 ### 配对试验
 
@@ -70,9 +78,48 @@ python -m scripts.specificity --data outputs/synthetic/fixture --exp_name synthe
 - 真实多候选运行另需 `python -m pip install -r requirements-clip.txt`，配置 `clip_dir` 为本地 CLIP 模型目录，包含适合目标语言的处理器、配置和 safetensors 权重。只读本地权重。CLIP 相关性与原图、独立图像描述的命题和立场判断用于图重排。配对实验中 Diffusers 共享对应种子，外部图片 API 未保证种子控制。真实配对需非模拟的 zero_shot 文案、配置中两个 mock 开关均为 false，并显式传入 `--config` 和 `--live`。
 - `scripts.specificity` 单独审查四种主方法的最终图片。默认仅统计缺失、占位和未评图片。使用配置了视觉服务的 `--config`、`mock_llm: false` 和 `--live` 才发起评分。评分输入仅包含背景、命题和图片。分值 0–3 分别表示错误或无关、通用场景、命题机制、机制与可核验的事件细节。分布与缺图数分开统计，未评项不计入均值。该内部诊断不替代独立评估。
 
+## 24 事件知识库与 D2 交接
+
+每条任务自动识别语言。依次读取背景和命题开头的 16 个汉字或英文字母，跳过日期数字、标点和空格。出现至少两个汉字或全部为汉字时按中文处理，其余按英文处理。旧输入中的 language 字段会被忽略，预测结果仍记录识别出的语言。
+
+从项目根目录运行。用覆盖 24 个事件的原始标注包建立独立检索库，再将它与评测包导入新目录。`build_kb` 支持传入多个目录或压缩包，也可用 `--event-map` 对齐事件 ID。已有同一评测包的 `eval_dataset.jsonl` 时，可用 `--only-events` 在建库阶段过滤并检查事件覆盖。
+
+```sh
+python -m scripts.build_kb "$HOME/Downloads/24事件原始标注包" \
+  --out data/paper_source/internal_media_kb
+python -m scripts.import_eval "$HOME/Downloads/评测集.zip" \
+  --kb data/paper_source/internal_media_kb --out data/paper_20261215_kb
+```
+
+导入保留原包中的全部任务，包括标注需重采的事件，并沿用原始任务 ID 作为 `sample_id`。评分文件、原始参考媒体和 `task_index.json` 保存在同级的 `data/paper_20261215_kb_scoring`。导入按屏蔽 ID、来源网址、规范化后相同的文本和字节相同的媒体排除参考项。查看 `batch.json` 确认覆盖和 `kb_ready`。真实四模式要求每个事件有文本或可检索图片，且整库有图片。省略 `--kb` 可做四模式离线联调，真实调用仅开放 `zero_shot`。
+
+用一键入口离线生成八种方法、逐方法自检并导出 D2。它把运行结果、自检状态和导出路径写入 `outputs/paper_check/deliverable_manifest.json`。首次核对运行计划可追加 `--dry-run`。使用 `--limit` 试跑时，本次运行跳过 D2 导出。真实运行时添加 `--config configs/openlux.yaml`，并使用新的实验名。
+
+```sh
+python -m scripts.run_paper_deliverables --data data/paper_20261215_kb \
+  --exp_name paper_check --suite all8 --no-enable_video --export-d2
+```
+
+也可逐个调用入口，在同一实验名下生成、自检，再统一导出。
+
+```sh
+python -m scripts.run_batch --data data/paper_20261215_kb \
+  --exp_name paper_check --mode all --no-enable_video
+python -m scripts.validate_outputs --data data/paper_20261215_kb \
+  --exp_name paper_check --mode all
+python -m scripts.run_baselines --data data/paper_20261215_kb \
+  --exp_name paper_check --baseline all --audit
+python -m scripts.run_llm_i --data data/paper_20261215_kb \
+  --exp_name paper_check --audit
+python -m scripts.export_eval --data data/paper_20261215_kb \
+  --exp_name paper_check --mode all_present
+```
+
+`all_present` 对实验目录中已有预测的方法逐一校验并导出。每个方法交付 `outputs/<实验名>/evaluation_<simulation或live>_<方法名>.jsonl`，主键为原始 `task_id`，`output` 内媒体路径相对项目根目录。本仓库交付第三部分的生成结果、本地自检和 D2 导出。第四部分由独立评测侧按 `task_id` 关联参考答案并执行评分。
+
 ## 使用自有数据
 
-按下文数据契约准备 `data/mock` 或传入 `--data`。人工盲测导出额外需要 human_reference.jsonl。只有另行获得完整本地数据与 wheelhouse 离线依赖包时，才使用 `sh verify_offline.sh`。
+按下文数据契约准备 `data/mock` 或传入 `--data`。旧版 scripts.export_blind_eval 额外需要 human_reference.jsonl。只有另行获得完整本地数据与 wheelhouse 离线依赖包时，才使用 `sh verify_offline.sh`。
 
 ```sh
 python -m scripts.run_batch --mode all --exp_name run01 --enable_video --workers 2
@@ -113,7 +160,7 @@ python -m scripts.validate_outputs --data data/rebuilt --exp_name rebuilt
 
 | 相对数据目录的路径 | 契约 |
 |---|---|
-| eval_dataset.jsonl | 一行一个 EvalSample。要求命题为 opinion，指定支持或反对、语言和隔离表 |
+| eval_dataset.jsonl | 一行一个 EvalSample。要求命题为 opinion，指定支持或反对并提供隔离表 |
 | internal_media_kb/kb_text.jsonl | KBTextItem，record_id 唯一。可用 stance_by_proposition 以完整命题为键记录不同立场 |
 | internal_media_kb/kb_media.jsonl | KBMediaItem，media_id 唯一。media_path 相对 internal_media_kb。关键帧建议填 parent_video_id，有屏蔽视频且缺少所属关系时丢弃该帧 |
 | icl_examples.json | 可选 JSON 对象数组。只放允许使用的非测试示例，演示使用三条独立编写的策略示例 |
@@ -121,7 +168,7 @@ python -m scripts.validate_outputs --data data/rebuilt --exp_name rebuilt
 
 检索先限制事件并过滤记录、图片、视频和父视频，再执行 BM25Plus 与余弦相似度混排。默认余弦使用词频向量，中文按单字与双字切分。可开启语义嵌入服务。检索材料只用作观点和画面参考，事实白名单取自背景。检索与导出时均检查屏蔽 ID，不能替代上游对异名近重复、多语言翻译或同源素材的判重。
 
-文案与画面分别返工。盲审仅接收背景、命题、语言、文本和重编码后的图像字节。目标立场由本地规则单独比较。默认最多检查两次，末轮不再生成。保留各轮独立文件，优先保留相关且通过的版本。若所有轮都失败，仍交付得分最高的图文及失败记录，跳过视频。仅检索图实际转入生成才计跨路径回退。同一路径图文双修不计入该分母。M8 预览统计最终选中生成图、相关且立场一致、无媒体冲突、事实分至少 3 的回退项。分母为零时返回 null。
+文案与画面分别返工。盲审读取背景、命题、语言要求、文案和重编码后的图像字节，由本地规则单独比较目标立场。默认最多检查两次，末轮保留现有候选。保留各轮独立文件，优先选取相关且通过的版本。若所有轮都失败，仍交付得分最高的图文及失败记录，跳过视频。路由遥测在检索图实际转入生成时记录跨路径回退。
 
 ## 接入真实服务时的配置
 

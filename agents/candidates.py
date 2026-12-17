@@ -4,7 +4,7 @@ import json
 
 from pydantic import Field
 
-from agents.ranking import Candidate, rerank
+from agents.ranking import Candidate, StanceRelation, rerank
 from backends.clip_local import load_clip
 from schemas.dataset_io import Nonempty, Strict
 
@@ -16,6 +16,7 @@ class Caption(Strict):
 class Match(Strict):
     target: bool
     stance: bool
+    stance_relation: StanceRelation | None = None
 
 
 class Specificity(Strict):
@@ -38,6 +39,19 @@ def event_specificity(chat, background, proposition, image):
     return chat.ask(prompt, Specificity, image=image)
 
 
+def _merge_stance_relation(
+    visual: StanceRelation | None, verbal: StanceRelation | None
+) -> StanceRelation | None:
+    rels = [r for r in (visual, verbal) if r is not None]
+    if not rels:
+        return None
+    if "conflict" in rels:
+        return "conflict"
+    if all(r == "aligned" for r in rels):
+        return "aligned"
+    return "neutral"
+
+
 def measure(chat, clip, slot, text, target, path):
     cosine, vector = clip.encode(text, path)
     # An independent caption first, without the opinion or expected stance.
@@ -45,8 +59,12 @@ def measure(chat, clip, slot, text, target, path):
         '仅描述画面中实际可见的主体、动作、场景与文字。返回 JSON {"caption":"..."}', Caption, image=path
     ).caption
     question = (
-        "判断材料是否具体关联命题，以及材料是否表达与评论一致的立场。中性或无法辨认时 stance 为 false。"
-        '仅输出 JSON {"target":布尔值,"stance":布尔值}。\n'
+        "判断材料是否具体关联命题，以及材料与评论立场的关系（stance_relation）：\n"
+        '- "aligned"：材料明确呼应或印证评论立场；\n'
+        '- "neutral"：材料客观呈现事件场景、机制或相关元素，无反向立场冲突且可与评论自然配合；\n'
+        '- "conflict"：材料表达与评论相反的立场、情绪或明显冲突。\n'
+        "当 stance_relation 为 aligned 或 neutral 时 stance 为 true，仅在 conflict 时 stance 为 false。"
+        '仅输出 JSON {"target":布尔值,"stance":布尔值,"stance_relation":"aligned"|"neutral"|"conflict"}。\n'
         + json.dumps({"comment": text, "proposition": target}, ensure_ascii=False)
     )
     visual = chat.ask(question, Match, image=path)
@@ -61,6 +79,7 @@ def measure(chat, clip, slot, text, target, path):
         target_caption=verbal.target,
         stance_image=visual.stance,
         stance_caption=verbal.stance,
+        stance_relation=_merge_stance_relation(visual.stance_relation, verbal.stance_relation),
     )
 
 

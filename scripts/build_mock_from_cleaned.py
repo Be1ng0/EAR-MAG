@@ -109,7 +109,6 @@ def build(root, out, seed):
                 EvalSample(
                     sample_id=sid,
                     event_id=eid,
-                    language=event["language"],
                     subset="core_dual_zh",
                     background={"summary": event["summary"], "known_facts": facts},
                     proposition=proposition,

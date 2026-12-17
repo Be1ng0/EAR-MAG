@@ -1,0 +1,50 @@
+[
+  {
+    "example_id": "ICL_DEFAULT_ZH_01",
+    "language": "zh",
+    "proposition": "社区公共图书馆应在工作日将阅览室开放时间延长至晚间九点。",
+    "stance": "support",
+    "aspect": "下班后安静阅读空间需求",
+    "route": "RETRIEVE_DISPLAY",
+    "visual": "公共图书馆阅览室夜间柔和灯光与自习书桌实景",
+    "text_evidence_query": "社区图书馆 晚间开放 自习座位 下班阅读",
+    "visual_intent_query": "公共图书馆阅览室 夜间照明 书架与自习书桌",
+    "rationale": "检索库中存在与事件场景直接相关的图书馆阅览室中性实拍图，可直接展示原图作为视觉佐证。"
+  },
+  {
+    "example_id": "ICL_DEFAULT_ZH_02",
+    "language": "zh",
+    "proposition": "市政博物馆在周末应全面取消现场领票、仅保留线上分时段预约。",
+    "stance": "oppose",
+    "aspect": "不熟悉手机预约参观者的入馆门槛",
+    "route": "PLAN_GENERATE",
+    "visual": "无文字博物馆大厅入口排队通道与人工窗口对比示意图",
+    "text_evidence_query": "市政博物馆 线上预约 现场窗口 排队入馆",
+    "visual_intent_query": "博物馆大厅 入口通道 纸质票务窗口与参观人流",
+    "rationale": "现有检索图缺少清晰表现人工窗口与线上分流对比的构图，转为规划无文字概念示意图生成。"
+  },
+  {
+    "example_id": "ICL_DEFAULT_EN_01",
+    "language": "en",
+    "proposition": "The municipal botanical garden should add shaded seating benches along the main lakeside loop.",
+    "stance": "support",
+    "aspect": "Summer sun exposure for walkers along the trail",
+    "route": "RETRIEVE_DISPLAY",
+    "visual": "Real photo of a sunlit lakeside garden footpath lined with trees and wooden benches",
+    "text_evidence_query": "botanical garden lakeside trail shade benches summer walking",
+    "visual_intent_query": "public botanical garden lakeside walking path benches trees",
+    "rationale": "A neutral real photo of the garden walkway directly grounds the setting without contradicting the target stance."
+  },
+  {
+    "example_id": "ICL_DEFAULT_EN_02",
+    "language": "en",
+    "proposition": "Neighborhood tool libraries should charge a refundable cash deposit for every weekend loan.",
+    "stance": "oppose",
+    "aspect": "Upfront deposit barrier for occasional home repairs",
+    "route": "PLAN_GENERATE",
+    "visual": "Clean text-free illustration of hand tools on a wooden workbench beside a neighborhood lending counter",
+    "text_evidence_query": "community tool library cash deposit borrowing barrier weekend loan",
+    "visual_intent_query": "community workshop pegboard hand tools wooden lending counter",
+    "rationale": "No neutral real photo clearly captures the borrowing workflow, so generate a clean text-free conceptual illustration."
+  }
+]

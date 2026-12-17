@@ -51,6 +51,24 @@
           },
           "title": "Blocked Video Ids",
           "type": "array"
+        },
+        "blocked_source_urls": {
+          "default": [],
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Blocked Source Urls",
+          "type": "array"
+        },
+        "blocked_media_source_urls": {
+          "default": [],
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Blocked Media Source Urls",
+          "type": "array"
         }
       },
       "required": [
@@ -80,14 +98,6 @@
         "imbalanced_probe"
       ],
       "title": "Subset",
-      "type": "string"
-    },
-    "language": {
-      "enum": [
-        "zh",
-        "en"
-      ],
-      "title": "Language",
       "type": "string"
     },
     "proposition": {
@@ -132,7 +142,6 @@
     "sample_id",
     "event_id",
     "subset",
-    "language",
     "proposition",
     "stance",
     "background",
