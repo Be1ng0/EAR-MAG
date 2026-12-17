@@ -1,0 +1,24 @@
+# 仅在显式指定此配置时使用真实服务，可能产生费用。
+# Text + Video (m=video) 模态 OpenLux 配置：5-10s、16:9、720p
+extends: base.yaml
+provider: openlux
+target_modality: video
+mock_llm: false
+mock_media: false
+enable_video: true
+enable_web_search: false
+embedding_model: null
+workers: 1
+sample_retries: 0
+timeout: 360
+generation_candidates: 1
+video_duration: 5
+video_resolution: 720p
+video_aspect_ratio: "16:9"
+llm_model: deepseek-v4.1-flash
+vlm_critic_model: gemini-3-flash-preview
+t2i_backend: images_api
+t2i_model: gpt-image-2.5-sunburst
+i2v_backend: api
+i2v_model: viduq2-turbo
+t2v_model: viduq2-turbo

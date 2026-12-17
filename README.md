@@ -37,27 +37,30 @@ python -m pytest -q
 
 ## 方法和比较
 
-### 五阶段多智能体流程
+### 五阶段多智能体流程（支持 `image` / `video` 双模态并行）
 
-1. **解析事实与观点切入点**。从背景提取事实白名单，先确定目标立场的具体观点切入点与论据，再围绕同一切入点生成文本证据和视觉查询。
-2. **事件内检索**。应用隔离表后，以 BM25Plus 和余弦相似度混排。配置本地 `clip_dir` 后，图片检索可按 `visual_vector_weight` 融合 CLIP 图文相似度。
-3. **看图与三路路由**。真实路由最多把三张可读候选图交给 VLM，选择直接展示、参考引导生成或仅依据文本生成。无水印和轻度水印的合格图可直接展示，中度水印图只可作为参考，重度水印图排除。
-4. **撰写短评与实现配图**。直接展示时围绕选定画面写作。参考引导生成（Step 4-B）围绕观点切入点提取最多两条客观视觉线索，遵循事实白名单。多候选模式结合 CLIP、命题判断和立场关系排序，区分立场一致、中性与冲突。候选来源、提示、排序与入选编号记录在 `outputs/<实验名>/<方法>/generation/`。
-5. **盲审与修复**。分别诊断文本、图片和图文协同错误，同一轮可记录多个错误标签。检索图未通过媒体盲审时，有合格候选且有剩余轮次就先换图，再按需回退生成。回退参考会排除被否决的图片、同源记录及隔离表命中项。通过检查后可进入视频阶段。
+通过 `target_modality`（CLI `--modality image|video`）控制输出模态 $m$：`image` 模式输出 `(T, I)`，`video` 模式输出 `(T, V)`（生成视频满足 5–10 秒、统一 16:9、720p、1–2 场景及明确主体动作/状态变化，纯检索原视频不限）。
 
-### 九种对比方法
+1. **解析事实与观点切入点**。从背景提取事实白名单，先确定目标立场的具体观点切入点与论据，再围绕同一切入点生成文本证据和视觉查询。`image` 模式聚焦主体、场景与空间关系；`video` 模式进一步描述 1–2 场景内的主体行为、动作过程或状态变化。
+2. **事件内检索**。应用隔离表后，以 BM25Plus 和余弦相似度混排。配置本地 `clip_dir` 后，图片及带关键帧的视频检索可按 `visual_vector_weight` 融合 CLIP 图文相似度，并将原图、视频代表性关键帧及检索分数一并送入 Step 3。
+3. **看图/关键帧与统一三级路由**。真实路由最多把三张可读候选原图或视频关键帧交给 VLM，区分直接展示价值与视觉参考价值，在 `RETRIEVE_DISPLAY`（直接复用真实图片或视频）、`REFERENCE_GENERATE`（`reference_guided` 参考引导生成）与 `DIRECT_GENERATE`（`text_only_generate` 自主生成）间决策，并在选择参考引导时直接提取结构化 `visual_reference_notes`。无水印和轻度水印的合格图可直接展示，中度水印图只可作为参考，重度水印图排除。
+4. **撰写短评与分模态视觉执行**。直接展示时围绕选定素材写作。参考引导生成复用 Step 3 提取的 `visual_reference_notes` 及视觉线索，遵循事实白名单：图片分支走文生图（多候选结合 CLIP、命题与立场关系重排），视频分支按路径调用参考图生视频（Ref2V / I2V）或纯文本生视频（T2V）。候选来源、提示、排序与入选编号记录在 `outputs/<实验名>/<方法>/generation/`。
+5. **跨模态盲审与修复**。分别诊断文本、媒体和跨模态协同错误，同一轮可记录多个错误标签；`video` 模式均匀抽取 3 帧关键帧送 VLM 多图盲审。检索素材未通过媒体盲审时，有合格候选且有剩余轮次就先换候选（`SWITCH_RETRIEVED_IMAGE` / `SWITCH_RETRIEVED_VIDEO`），再按需回退生成。
+
+### 对比方法（图文 9 种 / 图视 7 种）
 
 | 方法 | 运行入口 | 路径 |
 |---|---|---|
-| `zero_shot` | `python -m scripts.run_batch --mode zero_shot` | 直接生成短评和配图 |
-| `pure_retrieval` | `python -m scripts.run_batch --mode pure_retrieval` | 复用检索素材并围绕画面写作 |
-| `always_generate` | `python -m scripts.run_batch --mode always_generate` | 可使用内部文本证据，配图始终生成 |
-| `full_adaptive` | `python -m scripts.run_batch --mode full_adaptive` | 自适应路由、盲审与回退 |
-| B2 `eaig_adapted` | `python -m scripts.run_eaig_baseline` | 纯多候选生成与三维图重排（`--budget 3` 或 `9`，真实模式需本地 `--clip_dir`） |
+| `zero_shot` | `python -m scripts.run_batch --mode zero_shot` | 直接生成短评与配图/短视频（支持 `--modality image\|video`） |
+| `pure_retrieval` | `python -m scripts.run_batch --mode pure_retrieval` | 复用检索图片或原视频并围绕素材写作 |
+| `always_generate` | `python -m scripts.run_batch --mode always_generate` | 可使用内部文本证据，图片或视频始终生成 |
+| `full_adaptive` | `python -m scripts.run_batch --mode full_adaptive` | 统一三级自适应路由、盲审与回退 |
+| B2 `eaig_adapted` | `python -m scripts.run_eaig_baseline` | 纯多候选生图与三维图重排（`--budget 3` 或 `9`，真实模式需本地 `--clip_dir`） |
 | B4 `newsimages_adapted` | `python -m scripts.run_baselines --baseline newsimages_adapted` | 适配 NewsImages 的文字到图片检索（传 `--clip_dir` 与 `--require-clip` 启用本地 OpenCLIP） |
-| B5 `caption_rag` | `python -m scripts.run_baselines --baseline caption_rag` | 使用检索图描述引导生成 |
-| B7 `rule_based_hybrid` | `python -m scripts.run_baselines --baseline rule_based_hybrid` | 以固定阈值决定复用原图或参考候选图生成 |
+| B5 `caption_rag` | `python -m scripts.run_baselines --baseline caption_rag` | 使用检索描述引导生成图片或 T2V 短视频（支持 `--modality image\|video`） |
+| B7 `rule_based_hybrid` | `python -m scripts.run_baselines --baseline rule_based_hybrid` | 以固定阈值决定复用原图/原视频或参考生成（支持 `--modality image\|video`） |
 | B8 `llm_i_adapted` | `python -m scripts.run_llm_i` | 严格五原则适配层 |
+| 视频基线 `scmapr_adapted` | `python -m scripts.run_scmapr` | 适配 SCMAPR（ACL 2026 Findings）五阶段视频提示词自纠错优化 + T2V 直出 |
 
 B1 是四种主方法的第二组闭源配置。将 `scripts.run_batch` 的 `--config` 切换为 `configs/openlux_alt.yaml`，或用一键入口选择 `--suite main4` 并传入同一配置。B1 使用独立的 `--exp_name`，主配置使用 `configs/openlux.yaml`。
 
@@ -94,11 +97,16 @@ python -m scripts.import_eval "$HOME/Downloads/评测集.zip" \
 
 导入保留原包中的全部任务，包括标注需重采的事件，并沿用原始任务 ID 作为 `sample_id`。评分文件、原始参考媒体和 `task_index.json` 保存在同级的 `data/paper_20261215_kb_scoring`。导入按屏蔽 ID、来源网址、规范化后相同的文本和字节相同的媒体排除参考项。查看 `batch.json` 确认覆盖和 `kb_ready`。真实四模式要求每个事件有文本或可检索图片，且整库有图片。省略 `--kb` 可做四模式离线联调，真实调用仅开放 `zero_shot`。
 
-用一键入口离线生成八种或九种方法（`--suite all8` 不含 B2，`--suite all9` 含 B2 `eaig_adapted`）、逐方法自检并导出 D2。它把运行结果、自检状态和导出路径写入 `outputs/paper_check/deliverable_manifest.json`。首次核对运行计划可追加 `--dry-run`。使用 `--limit` 试跑时，本次运行跳过 D2 导出。真实运行时添加 `--config configs/openlux.yaml` 并使用新的实验名；启用本地 OpenCLIP 检索及 B2 真实三维重排时，另传 `--clip_dir models/openclip-vit-b-32`（`models/` 不入库，需先安装 `requirements-clip.txt` 并将含 `model.safetensors` 的权重放到本地目录）。
+用一键入口离线生成图文方法（`--suite all8` / `--suite all9`）或视频方法（`--suite video_all`，包含 4 主方法 + `caption_rag` + `rule_based_hybrid` + `scmapr_adapted`）、逐方法自检并导出 D2。它把运行结果、自检状态和导出路径写入 `outputs/<实验名>/deliverable_manifest.json`。首次核对运行计划可追加 `--dry-run`。使用 `--limit` 试跑时，本次运行跳过 D2 导出。真实图文运行使用 `--config configs/openlux.yaml`，真实视频运行使用 `--config configs/openlux_video.yaml`（默认 5 秒、16:9、720p，可通过 `--video_duration 5..10` 调整）；启用本地 OpenCLIP 检索及 B2 真实三维重排时，另传 `--clip_dir models/openclip-vit-b-32`（`models/` 不入库，需先安装 `requirements-clip.txt` 并将含 `model.safetensors` 的权重放到本地目录）。
 
 ```sh
+# Text + Image（9 方法）
 python -m scripts.run_paper_deliverables --data data/paper_20261215_kb \
   --exp_name paper_check --suite all9 --no-enable_video --export-d2
+
+# Text + Video（7 方法，5s / 16:9 / 720p）
+python -m scripts.run_paper_deliverables --data data/paper_20261215_kb \
+  --exp_name paper_video_check --suite video_all --modality video --export-d2
 ```
 
 也可逐个调用入口，在同一实验名下生成、自检，再统一导出。

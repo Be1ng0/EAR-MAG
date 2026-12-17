@@ -25,6 +25,11 @@ from baselines.eaig_baseline import (  # noqa: E402
 from baselines.llm_i_adapter import METHOD as LLM_I  # noqa: E402
 from baselines.llm_i_adapter import LlmIPredictionOutput, audit_llm_i, load_system_prompt  # noqa: E402
 from baselines.llm_i_adapter import check_batch as check_llm_i_batch  # noqa: E402
+from baselines.scmapr_baseline import (  # noqa: E402
+    DEFAULT_MAX_REVISIONS as SCMAPR_DEFAULT_MAX_REVISIONS,
+)
+from baselines.scmapr_baseline import METHOD as SCMAPR_ADAPTED  # noqa: E402
+from baselines.scmapr_baseline import ScmaprPredictionOutput, audit_scmapr_adapted  # noqa: E402
 from config import ROOT, Config  # noqa: E402
 from schemas.dataset_io import EvalSample, KBMediaItem, KBTextItem, read_rows, unique  # noqa: E402
 from schemas.prediction_io import MODES, PredictionOutput  # noqa: E402
@@ -34,6 +39,7 @@ from scripts import (  # noqa: E402
     run_batch,
     run_eaig_baseline,
     run_llm_i,
+    run_scmapr,
     validate_outputs,
 )
 
@@ -42,7 +48,9 @@ SUITES = {
     "baselines": (*run_baselines.BASELINES, LLM_I),
     "all8": (*MODES, *run_baselines.BASELINES, LLM_I),
     "all9": (*MODES, EAIG_ADAPTED, *run_baselines.BASELINES, LLM_I),
+    "video_all": (*MODES, "caption_rag", "rule_based_hybrid", SCMAPR_ADAPTED),
 }
+ALL_SUPPORTED = (*MODES, EAIG_ADAPTED, *run_baselines.BASELINES, LLM_I, SCMAPR_ADAPTED)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -52,6 +60,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--config", type=Path, default=ROOT / "configs/base.yaml")
     parser.add_argument("--suite", choices=SUITES, default="all8")
     parser.add_argument("--methods", help="Comma-separated method names, overriding --suite")
+    parser.add_argument("--modality", dest="target_modality", choices=("image", "video"))
+    parser.add_argument("--video_duration", type=int)
+    parser.add_argument("--video_resolution", choices=("540p", "720p", "1080p"))
+    parser.add_argument("--video_aspect_ratio", choices=("16:9", "9:16", "1:1"))
+    parser.add_argument("--t2v_model")
+    parser.add_argument("--scmapr_max_revisions", type=int, default=SCMAPR_DEFAULT_MAX_REVISIONS)
     parser.add_argument("--limit", type=int, help="Run or audit the first N tasks")
     parser.add_argument("--workers", type=int)
     for setting in ("enable_video", "mock_llm", "mock_media"):
@@ -74,7 +88,7 @@ def selected_methods(args):
     if args.methods is None:
         return SUITES[args.suite]
     methods = tuple(dict.fromkeys(name.strip() for name in args.methods.split(",")))
-    invalid = [name for name in methods if name not in SUITES["all9"]]
+    invalid = [name for name in methods if name not in ALL_SUPPORTED]
     if invalid:
         raise ValueError(f"Invalid --methods entries: {', '.join(repr(name) for name in invalid)}")
     return methods
@@ -83,7 +97,7 @@ def selected_methods(args):
 def preflight(args, cfg, methods):
     data = args.data
     for method in methods:
-        if method == EAIG_ADAPTED:
+        if method in (EAIG_ADAPTED, SCMAPR_ADAPTED):
             continue
         check = check_llm_i_batch if method == LLM_I else run_batch.check_batch
         check(data, cfg, method)
@@ -94,10 +108,12 @@ def preflight(args, cfg, methods):
         # EvalSample derives language lazily from the task text.
         _ = sample.language
     kb = data / "internal_media_kb"
-    if any(method not in ("zero_shot", LLM_I, EAIG_ADAPTED) for method in methods):
+    if any(method not in ("zero_shot", LLM_I, EAIG_ADAPTED, SCMAPR_ADAPTED) for method in methods):
         unique(read_rows(kb / "kb_text.jsonl", KBTextItem), "record_id")
-    if any(method not in ("zero_shot", EAIG_ADAPTED) for method in methods):
+    if any(method not in ("zero_shot", EAIG_ADAPTED, SCMAPR_ADAPTED) for method in methods):
         unique(read_rows(kb / "kb_media.jsonl", KBMediaItem), "media_id")
+    if SCMAPR_ADAPTED in methods and args.scmapr_max_revisions < 0:
+        raise ValueError("--scmapr_max_revisions must be non-negative")
     if EAIG_ADAPTED in methods:
         validate_budget(args.eaig_budget)
         if not (cfg.mock_llm or cfg.mock_media):
@@ -148,6 +164,10 @@ def run_method(args, cfg, exp, method):
         return run_eaig_baseline.run_eaig_adapted(
             cfg, args.data, exp, limit=args.limit, budget=args.eaig_budget
         )
+    if method == SCMAPR_ADAPTED:
+        return run_scmapr.run_scmapr_adapted(
+            cfg, args.data, exp, limit=args.limit, max_revisions=args.scmapr_max_revisions
+        )
     if method == LLM_I:
         return run_llm_i.run_llm_i(
             cfg,
@@ -170,6 +190,8 @@ def audit_method(data, exp, method, *, allow_incomplete):
         return validate_outputs.validate(data, exp, method, allow_incomplete=allow_incomplete)
     if method == EAIG_ADAPTED:
         return audit_eaig_adapted(data, exp, allow_incomplete=allow_incomplete)
+    if method == SCMAPR_ADAPTED:
+        return audit_scmapr_adapted(data, exp, allow_incomplete=allow_incomplete)
     if method == LLM_I:
         return audit_llm_i(data, exp, allow_incomplete=allow_incomplete)
     return run_baselines.audit_baseline(data, exp, method, allow_incomplete=allow_incomplete)
@@ -181,6 +203,8 @@ def summarize_saved_predictions(path, method):
         schema = PredictionOutput
     elif method == EAIG_ADAPTED:
         schema = EaigPredictionOutput
+    elif method == SCMAPR_ADAPTED:
+        schema = ScmaprPredictionOutput
     elif method == LLM_I:
         schema = LlmIPredictionOutput
     else:
@@ -259,7 +283,24 @@ def deliver_method(args, cfg, exp, method, expected_ids, mode, export_d2):
     return entry
 
 
-def print_summary(entries):
+def print_summary(entries, modality="image"):
+    if modality == "video":
+        print(
+            f"\n{'Method':<22} {'Status':<8} {'Done':>6} {'Audit':<5} "
+            f"{'Ret.':>5} {'Ref2V':>5} {'T2V':>5} {'None':>5}  D2"
+        )
+        for method, entry in entries.items():
+            audit = "pass" if entry["audit_passed"] else "fail"
+            videos = entry["video_sources"]
+            exported = "yes" if entry["d2_export_file"] else "-"
+            print(
+                f"{method:<22} {entry['status']:<8} {entry['completed']:>6} {audit:<5} "
+                f"{videos['retrieved']:>5} {videos['i2v_generated']:>5} "
+                f"{videos['t2v_generated']:>5} {videos['none']:>5}  {exported}"
+            )
+            for error in entry.get("errors", ()):
+                print(f"  {error}")
+        return
     print(
         f"\n{'Method':<22} {'Status':<8} {'Done':>6} {'Audit':<5} {'Ret.':>5} {'Gen.':>5} {'None':>5}  D2"
     )
@@ -285,10 +326,14 @@ def main(argv: list[str] | None = None) -> int:
         exp = run_batch.experiment(args.exp_name).resolve()
         args.data = args.data.resolve()
         args.config = args.config.resolve()
-        cfg = Config.load(
-            args.config,
-            **{name: value for name, value in vars(args).items() if name in Config.model_fields},
-        )
+        overrides = {
+            name: value for name, value in vars(args).items() if name in Config.model_fields
+        }
+        if args.suite == "video_all" and overrides.get("target_modality") is None:
+            overrides["target_modality"] = "video"
+        if overrides.get("target_modality") == "video" and overrides.get("enable_video") is None:
+            overrides["enable_video"] = True
+        cfg = Config.load(args.config, **overrides)
         if args.audit_only:
             samples = unique(read_rows(args.data / "eval_dataset.jsonl", EvalSample))
             if not samples:
@@ -334,12 +379,13 @@ def main(argv: list[str] | None = None) -> int:
         "data_dir": str(args.data),
         "config_path": audit_config_path(path, args) if args.audit_only else str(args.config),
         "backend": mode,
+        "modality": cfg.target_modality,
         "total_tasks": len(samples),
         "limit": args.limit,
         "methods": entries,
     }
     run_baselines.save_text(path, json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
-    print_summary(entries)
+    print_summary(entries, modality=cfg.target_modality)
     print(f"Manifest: {path}")
     return int(any(entry["status"] == "failed" for entry in entries.values()))
 

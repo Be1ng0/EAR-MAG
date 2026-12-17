@@ -9,19 +9,29 @@ import httpx
 
 from . import openlux
 
+_OPENLUX_VIDEO_ENDPOINTS = {
+    "i2v": "/ent/v2/img2video",
+    "ref2v": "/ent/v2/reference2video",
+    "t2v": "/ent/v2/text2video",
+}
+
 
 def generate_api(cfg, role, payload):
-    vidu = cfg.provider == "openlux" and role == "i2v"
+    vidu = cfg.provider == "openlux" and role in _OPENLUX_VIDEO_ENDPOINTS
     if cfg.provider == "openlux":
-        url = openlux.BASE + ("/ent/v2/img2video" if vidu else "/v1/images/generations")
+        url = openlux.BASE + (
+            _OPENLUX_VIDEO_ENDPOINTS[role] if vidu else "/v1/images/generations"
+        )
         headers = openlux.headers()
         if vidu:
             payload = payload.copy()
-            payload["images"] = [payload.pop("image")]
+            if role == "i2v" and "image" in payload:
+                payload["images"] = [payload.pop("image")]
         session = openlux.client(cfg.timeout)
     else:
-        url = os.environ[getattr(cfg, role + "_url_env")]
-        key = os.getenv(getattr(cfg, role + "_key_env"))
+        env_role = "i2v" if role in ("t2v", "ref2v") else role
+        url = os.environ[getattr(cfg, env_role + "_url_env")]
+        key = os.getenv(getattr(cfg, env_role + "_key_env"))
         headers = {"Authorization": "Bearer " + key} if key else {}
         session = httpx.Client(timeout=cfg.timeout)
     with session as client:

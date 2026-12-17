@@ -13,7 +13,8 @@
    - 若 visual_relation == "mechanism" 或属于政策/规则/流程事件：采用清爽现代扁平信息图（clean modern flat infographic / editorial illustration），避免生成油腻写实假人脸；
    - 若 visual_relation == "scene" 或生活类事件：采用自然手机纪实抓拍风（candid documentary photo, natural daylight, realistic everyday composition），禁止棚拍柔光海报风。
 3. 图内文字与语言硬约束：能不出现文字就明确要求 "no text, no watermark"；若机制图必须含简短标签，最多 2~4 个极短词且必须与观点文案 T 使用完全相同的语言（英文任务严禁在 image_prompt 或画面中出现任何中文字符，并在 negative_prompt 中屏蔽 Chinese characters, CJK text），同时强力屏蔽乱码、错误拼写和多余水印。
-4. 同时输出 1 句 20 词以内的英文 video_motion_prompt，用于后续以该图为首帧的 I2V 微动镜头生成（要求平稳克制、不扭曲主体）。
+4. 若下方附带路由阶段提取的结构化视觉笔记（visual_reference_notes）或参考图线索，直接复用其中的客观主体、物体、环境与空间构图，同时彻底剔除水印、Logo、账号名、广告文字及背景白名单之外的细节。
+5. 同时输出 1 句 20 词以内的英文 video_motion_prompt，用于后续以该图为首帧的 I2V 微动镜头生成（要求平稳克制、不扭曲主体）。
 
 严格输出 JSON：
 {

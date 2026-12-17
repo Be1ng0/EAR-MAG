@@ -42,7 +42,14 @@ class ConstraintQueryParser:
         style = random.Random(f"{cfg.seed}/{sample.sample_id}").choice(STYLES)
         bg = sample.background
         facts = bg.known_facts or [bg.summary]
-        prompt = render("01_parser", **inputs(sample), examples=examples, style=style)
+        target_modality = getattr(cfg, "target_modality", "image")
+        prompt = render(
+            "01_parser",
+            **inputs(sample),
+            target_modality=target_modality,
+            examples=examples,
+            style=style,
+        )
         if cfg.mock_llm:
             stance_label = (
                 {"support": "支持", "oppose": "反对"}
@@ -53,11 +60,19 @@ class ConstraintQueryParser:
             position = f"{stance_label} {sample.proposition}"
             aspect = hint or f"{facts[0]} ({position})"
             evidence_query = f"{sample.proposition} {hint}" if hint else aspect
+            visual_query = f"{bg.summary} {evidence_query}"
+            if target_modality == "video":
+                motion_cue = (
+                    "主体动作过程与状态变化"
+                    if sample.language == "zh"
+                    else "subject action and state change"
+                )
+                visual_query = f"{visual_query} {motion_cue}"
             return Parsed(
                 atomic_facts=facts[:6],
                 forbidden_assumptions=["未公布数字", "虚构日期", "杜撰结果"],
                 text_evidence_query=evidence_query,
-                visual_intent_query=f"{bg.summary} {evidence_query}",
+                visual_intent_query=visual_query,
                 style_seed=style,
                 stance_aspect=aspect,
                 stance_arguments=[f"{position} ({fact})" for fact in facts[:2]],

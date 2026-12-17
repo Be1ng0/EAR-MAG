@@ -37,7 +37,7 @@ def rank(cfg, items, query, limit, sample):
 
 
 def rank_with_scores(
-    cfg, items, query, limit, sample, *, kb_root=None, clip_scorer=None
+    cfg, items, query, limit, sample, *, kb_root=None, clip_scorer=None, video_keyframes=None
 ) -> tuple[list, dict[str, float], str]:
     if not items:
         return [], {}, "lexical"
@@ -64,19 +64,28 @@ def rank_with_scores(
     scores = 0.65 * bm / max(float(max(bm)), 1e-9) + 0.35 * sim
     scorer_name = "lexical"
     if kb_root is not None:
-        images = [
-            (i, safe_path(kb_root, item.media_path))
-            for i, item in enumerate(items)
-            if isinstance(item, KBMediaItem) and item.media_type != "video"
-        ]
-        if images and clip_scorer is None and cfg.clip_dir and not (cfg.mock_llm and cfg.mock_media):
+        keyframe_map = video_keyframes or {}
+        visual_targets = []
+        for i, item in enumerate(items):
+            if not isinstance(item, KBMediaItem):
+                continue
+            if item.media_type != "video":
+                visual_targets.append((i, safe_path(kb_root, item.media_path)))
+            elif item.media_id in keyframe_map:
+                visual_targets.append((i, safe_path(kb_root, keyframe_map[item.media_id].media_path)))
+        if (
+            visual_targets
+            and clip_scorer is None
+            and cfg.clip_dir
+            and not (cfg.mock_llm and cfg.mock_media)
+        ):
             try:
                 clip_scorer = load_clip(cfg.clip_dir)
             except (ImportError, ValueError, OSError):
                 pass
         if clip_scorer is not None:
             weight = cfg.visual_vector_weight
-            for i, path in images:
+            for i, path in visual_targets:
                 if path.is_file():
                     clip_cos, _ = clip_scorer.encode(query, path)
                     visual_similarity = (max(-1.0, min(1.0, float(clip_cos))) + 1.0) / 2.0
@@ -108,6 +117,8 @@ class Bundle:
     videos: list[KBMediaItem] = field(default_factory=list)
     leakage_check_passed: bool = False
     image_scores: dict[str, float] = field(default_factory=dict)
+    video_scores: dict[str, float] = field(default_factory=dict)
+    video_keyframes: dict[str, KBMediaItem] = field(default_factory=dict)
     visual_scorer: str = "lexical"
 
     @property
@@ -129,6 +140,7 @@ class StrictIsolatedRetriever:
         cfg = self.cfg
         guard = IsolationFilter(sample.isolation_meta)
         texts, images, videos = [], [], []
+        keyframes_by_video: dict[str, KBMediaItem] = {}
 
         def include(rows):
             for row in rows:
@@ -137,18 +149,24 @@ class StrictIsolatedRetriever:
                 if isinstance(row, KBTextItem):
                     texts.append(row)
                 elif safe_path(self.root, row.media_path).is_file():
-                    (videos if row.media_type == "video" else images).append(row)
+                    if row.media_type == "video":
+                        videos.append(row)
+                    else:
+                        images.append(row)
+                        if row.media_type == "video_keyframe" and row.parent_video_id:
+                            keyframes_by_video.setdefault(row.parent_video_id, row)
 
         include(self.index.get(sample.event_id, []))
         tq, vq = parsed.text_evidence_query, parsed.visual_intent_query
         aspect = (getattr(parsed, "stance_aspect", None) or "").strip()
         if aspect and aspect not in vq:
             vq = f"{vq} {aspect}"
+        want_video = cfg.enable_video or getattr(cfg, "target_modality", "image") == "video"
         if enable_web and (
             len(images) < 2
             or len(texts) < 2
             or not sample.background.known_facts
-            or (cfg.enable_video and len(videos) < 2)
+            or (want_video and len(videos) < 2)
         ):
             extra = web_search.search(cfg, sample.event_id, tq, vq)
             include(
@@ -166,12 +184,36 @@ class StrictIsolatedRetriever:
         ranked_images, image_scores, visual_scorer = rank_with_scores(
             cfg, images, vq, cfg.top_k_image, sample, kb_root=self.root, clip_scorer=clip_scorer
         )
+        if want_video:
+            ranked_videos, video_scores, video_scorer = rank_with_scores(
+                cfg,
+                videos,
+                vq,
+                cfg.top_k_video,
+                sample,
+                kb_root=self.root,
+                clip_scorer=clip_scorer,
+                video_keyframes=keyframes_by_video,
+            )
+            if visual_scorer == "lexical" and video_scorer == "clip_hybrid":
+                visual_scorer = "clip_hybrid"
+        else:
+            ranked_videos, video_scores = [], {}
+        retrieved_keyframes = {
+            v.media_id: keyframes_by_video[v.media_id]
+            for v in ranked_videos
+            if v.media_id in keyframes_by_video
+        }
         bundle = Bundle(
             texts=ranked_texts,
             images=ranked_images,
-            videos=rank(cfg, videos, vq, cfg.top_k_video, sample) if cfg.enable_video else [],
+            videos=ranked_videos,
             image_scores=image_scores,
+            video_scores=video_scores,
+            video_keyframes=retrieved_keyframes,
             visual_scorer=visual_scorer,
         )
-        bundle.leakage_check_passed = guard.audit(bundle.texts + bundle.media)
+        bundle.leakage_check_passed = guard.audit(
+            bundle.texts + bundle.media + list(bundle.video_keyframes.values())
+        )
         return bundle

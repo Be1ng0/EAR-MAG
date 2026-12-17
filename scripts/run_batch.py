@@ -123,6 +123,11 @@ def main():
     ap = argparse.ArgumentParser()
     common_args(ap)
     ap.add_argument("--config", type=Path, default=ROOT / "configs/base.yaml")
+    ap.add_argument("--modality", dest="target_modality", choices=["image", "video"])
+    ap.add_argument("--video_duration", type=int)
+    ap.add_argument("--video_resolution", choices=["540p", "720p", "1080p"])
+    ap.add_argument("--video_aspect_ratio", choices=["16:9", "9:16", "1:1"])
+    ap.add_argument("--t2v_model")
     ap.add_argument("--limit", type=int)
     ap.add_argument("--workers", type=int)
     ap.add_argument("--generation_candidates", type=int, choices=[1, 3, 9])
@@ -130,7 +135,10 @@ def main():
     for name in ("mock_media", "mock_llm", "enable_video", "enable_web_search"):
         ap.add_argument("--" + name, action=argparse.BooleanOptionalAction, default=None)
     args = ap.parse_args()
-    cfg = Config.load(args.config, **{k: v for k, v in vars(args).items() if k in Config.model_fields})
+    overrides = {k: v for k, v in vars(args).items() if k in Config.model_fields}
+    if overrides.get("target_modality") == "video" and overrides.get("enable_video") is None:
+        overrides["enable_video"] = True
+    cfg = Config.load(args.config, **overrides)
     exp = experiment(args.exp_name)
     check_batch(args.data, cfg, args.mode)
     failures = sum(run(cfg, args.data, exp, mode, args.limit) for mode in modes(args.mode))

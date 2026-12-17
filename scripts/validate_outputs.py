@@ -46,13 +46,16 @@ def audit_history(row):
         return
     require(history[0].route == t.image_initial_route, "initial route")
     fallback = None
+    modality = t.output_modality
     for n, entry in enumerate(history, 1):
         has_alt = (
             entry.route == "RETRIEVE_DISPLAY"
-            and entry.action == "SWITCH_RETRIEVED_IMAGE"
+            and entry.action in ("SWITCH_RETRIEVED_IMAGE", "SWITCH_RETRIEVED_VIDEO")
             and n < len(history)
         )
-        verdict = decide_action(entry, row.stance, entry.route, has_alternative_retrieved=has_alt)
+        verdict = decide_action(
+            entry, row.stance, entry.route, has_alternative_retrieved=has_alt, modality=modality
+        )
         reason_ok = entry.reason == verdict.reason or (
             entry.action == verdict.action and entry.reason in LEGACY_REASONS.get(verdict.action, set())
         )
@@ -83,7 +86,8 @@ def audit_history(row):
         "best round",
     )
     require(t.internal_critic_passed == (best.action == "PASS"), "critic pass")
-    require(t.internal_critic_passed or not row.output.video_path, "unapproved video")
+    if modality == "image":
+        require(t.internal_critic_passed or not row.output.video_path, "unapproved video")
 
 
 def audit(row, sample, mode, exp, kb, texts, media, video_enabled=None, allow_incomplete=False):
@@ -114,41 +118,75 @@ def audit(row, sample, mode, exp, kb, texts, media, video_enabled=None, allow_in
         and len(set(tr.retrieved_media_ids)) == len(tr.retrieved_media_ids),
         "duplicate candidate",
     )
+    modality = t.output_modality
     if mode == "zero_shot":
         require(not candidates, "zero shot invoked retrieval")
-    if mode in ("always_generate", "zero_shot"):
+    if modality == "video":
+        require(o.image_path is None and o.image_source == "none", "video modality emitted image")
+        if mode in ("always_generate", "zero_shot"):
+            require(
+                t.image_initial_route == "PLAN_GENERATE"
+                and o.video_source
+                in (("i2v_generated", "t2v_generated", "none") if allow_incomplete else ("i2v_generated", "t2v_generated")),
+                "video generation baseline",
+            )
+        if mode == "pure_retrieval":
+            require(
+                t.image_initial_route == t.image_final_route == "RETRIEVE_DISPLAY"
+                and o.video_source in ("none", "retrieved"),
+                "video retrieval baseline",
+            )
+        elif not allow_incomplete:
+            require(o.video_path is not None, "missing video")
+        if o.video_path or not allow_incomplete:
+            generated_video = o.video_source in ("i2v_generated", "t2v_generated")
+            require(
+                (t.image_final_route == "PLAN_GENERATE") == generated_video,
+                "video route",
+            )
+            require(generated_video == bool(tr.video_prompt), "video prompt")
+            require(generated_video == bool(tr.video_motion_prompt), "video motion prompt")
+        allowed_routes = {
+            "retrieved": {"RETRIEVE_VIDEO"},
+            "i2v_generated": {"REFERENCE_VIDEO", "I2V_FROM_IMAGE"},
+            "t2v_generated": {"T2V_DIRECT"},
+            "none": {"NONE"},
+        }
+        require(t.video_final_route in allowed_routes.get(o.video_source, set()), "video route")
+    else:
+        if mode in ("always_generate", "zero_shot"):
+            require(
+                t.image_initial_route == "PLAN_GENERATE"
+                and o.image_source in (("generated", "none") if allow_incomplete else ("generated",))
+                and o.video_source != "retrieved",
+                "generation baseline",
+            )
+        if mode == "pure_retrieval":
+            require(
+                t.image_initial_route == t.image_final_route == "RETRIEVE_DISPLAY"
+                and o.image_source != "generated"
+                and o.video_source in ("none", "retrieved"),
+                "retrieval baseline",
+            )
+        elif not allow_incomplete:
+            require(o.image_path is not None, "missing image")
+        if o.image_path or not allow_incomplete:
+            require(
+                (t.image_final_route == "PLAN_GENERATE") == (o.image_source == "generated"), "image route"
+            )
+            require((o.image_source == "generated") == bool(tr.image_prompt), "image prompt")
+        require((o.video_source == "i2v_generated") == bool(tr.video_motion_prompt), "motion prompt")
         require(
-            t.image_initial_route == "PLAN_GENERATE"
-            and o.image_source in (("generated", "none") if allow_incomplete else ("generated",))
-            and o.video_source != "retrieved",
-            "generation baseline",
+            {"retrieved": "RETRIEVE_VIDEO", "i2v_generated": "I2V_FROM_IMAGE", "none": "NONE"}.get(
+                o.video_source
+            )
+            == t.video_final_route,
+            "video route",
         )
-    if mode == "pure_retrieval":
-        require(
-            t.image_initial_route == t.image_final_route == "RETRIEVE_DISPLAY"
-            and o.image_source != "generated"
-            and o.video_source in ("none", "retrieved"),
-            "retrieval baseline",
-        )
-    elif not allow_incomplete:
-        require(o.image_path is not None, "missing image")
-    if o.image_path or not allow_incomplete:
-        require(
-            (t.image_final_route == "PLAN_GENERATE") == (o.image_source == "generated"), "image route"
-        )
-        require((o.image_source == "generated") == bool(tr.image_prompt), "image prompt")
-    require((o.video_source == "i2v_generated") == bool(tr.video_motion_prompt), "motion prompt")
-    require(
-        {"retrieved": "RETRIEVE_VIDEO", "i2v_generated": "I2V_FROM_IMAGE", "none": "NONE"}.get(
-            o.video_source
-        )
-        == t.video_final_route,
-        "video route",
-    )
-    if video_enabled is False:
-        require(not o.video_path, "video disabled")
-    if video_enabled and (mode == "zero_shot" or t.internal_critic_passed):
-        require(o.video_path, "video missing")
+        if video_enabled is False:
+            require(not o.video_path, "video disabled")
+        if video_enabled and (mode == "zero_shot" or t.internal_critic_passed):
+            require(o.video_path, "video missing")
     audit_history(row)
     for kind, mid in [("image", t.selected_kb_image_id), ("video", t.selected_kb_video_id)]:
         source = getattr(o, kind + "_source")
@@ -182,8 +220,9 @@ def audit(row, sample, mode, exp, kb, texts, media, video_enabled=None, allow_in
                     raise
         else:
             duration = check_video(file)
-            if source == "i2v_generated":
-                require(3 <= duration <= 5, "I2V duration")
+            if source in ("i2v_generated", "t2v_generated"):
+                min_dur = 4.5 if modality == "video" else 3.0
+                require(min_dur <= duration <= 10.5, "generated video duration")
 
 
 def summarize(rows):

@@ -11,9 +11,14 @@ ROOT = Path(__file__).resolve().parent
 
 class Config(Strict):
     provider: Literal["generic", "openlux"] = "generic"
+    target_modality: Literal["image", "video"] = "image"
     generation_candidates: Literal[1, 3, 9] = 1
     clip_dir: Nonempty | None = None
     visual_vector_weight: float = Field(default=0.35, ge=0.0, le=1.0)
+    video_duration: int = Field(default=5, ge=5, le=10)
+    video_resolution: Literal["540p", "720p", "1080p"] = "720p"
+    video_aspect_ratio: Literal["16:9", "9:16", "1:1"] = "16:9"
+    t2v_model: Nonempty | None = None
     mock_llm: bool
     mock_media: bool
     enable_video: bool
@@ -46,7 +51,9 @@ class Config(Strict):
     t2i_backend: Literal["api", "images_api", "diffusers"]
     i2v_backend: Literal["api", "diffusers"]
 
-    @field_validator("llm_model", "vlm_critic_model", "t2i_model", "i2v_model", "embedding_model")
+    @field_validator(
+        "llm_model", "vlm_critic_model", "t2i_model", "i2v_model", "t2v_model", "embedding_model"
+    )
     @classmethod
     def separate_judge(cls, value):
         if value and "gpt-6.1-sol" in value.lower():

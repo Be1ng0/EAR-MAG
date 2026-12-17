@@ -6,7 +6,9 @@ from .dataset_io import Identity, Nonempty, Strict
 
 Mode = Literal["zero_shot", "pure_retrieval", "always_generate", "full_adaptive"]
 MODES = get_args(Mode)
+Modality = Literal["image", "video"]
 ImageRoute = Literal["RETRIEVE_DISPLAY", "PLAN_GENERATE"]
+VideoRoute = Literal["NONE", "RETRIEVE_VIDEO", "I2V_FROM_IMAGE", "REFERENCE_VIDEO", "T2V_DIRECT"]
 VisualDecision = Literal["direct_display", "reference_guided", "text_only_generate"]
 Relation = Literal["mechanism", "scene", "reinforce", "neutral_ground"]
 
@@ -28,6 +30,7 @@ class CriticVerdict(Strict):
     action: Literal[
         "PASS",
         "SWITCH_RETRIEVED_IMAGE",
+        "SWITCH_RETRIEVED_VIDEO",
         "FALLBACK_TO_GENERATE",
         "REVISE_TEXT_ONLY",
         "REVISE_MEDIA_ONLY",
@@ -61,12 +64,16 @@ class Output(Strict):
 
 
 class RoutingTelemetry(Strict):
+    output_modality: Modality = "image"
     image_initial_route: ImageRoute
     image_final_route: ImageRoute
-    video_final_route: Literal["NONE", "RETRIEVE_VIDEO", "I2V_FROM_IMAGE"]
+    video_initial_route: VideoRoute | None = None
+    video_final_route: VideoRoute
+    visual_decision: VisualDecision | None = None
     visual_relation: Relation | None
     selected_kb_image_id: str | None
     selected_kb_video_id: str | None
+    reference_media_ids: list[str] = Field(default_factory=list)
     fallback_triggered: bool
     fallback_reason: str | None
     reflection_rounds: int = Field(ge=0)
@@ -80,6 +87,8 @@ class Trace(Strict):
     retrieved_media_ids: list[str]
     image_prompt: str | None
     video_motion_prompt: str | None
+    video_prompt: str | None = None
+    visual_reference_notes: dict[str, str | list[str]] | None = None
     critic_history: list[Round]
 
 

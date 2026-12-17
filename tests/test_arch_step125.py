@@ -47,6 +47,7 @@ def test_parser_template_and_legacy_stage_payloads():
         "proposition",
         "stance",
         "aspect_hint",
+        "target_modality",
         "style",
         "examples",
     }
