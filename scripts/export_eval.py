@@ -13,6 +13,8 @@ _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
+from baselines.eaig_baseline import METHOD as EAIG_ADAPTED  # noqa: E402
+from baselines.eaig_baseline import audit_eaig_adapted  # noqa: E402
 from config import ROOT  # noqa: E402
 from schemas.dataset_io import EvalSample, Identity, Strict, read_rows, safe_path, unique  # noqa: E402
 from schemas.prediction_io import MODES, Output  # noqa: E402
@@ -20,7 +22,7 @@ from scripts.run_baselines import BASELINES, audit_baseline, save_text  # noqa: 
 from scripts.run_batch import experiment, modes  # noqa: E402
 from scripts.validate_outputs import require, validate  # noqa: E402
 
-SUPPORTED_METHODS = (*MODES, *BASELINES, "llm_i_adapted")
+SUPPORTED_METHODS = (*MODES, *BASELINES, "llm_i_adapted", EAIG_ADAPTED)
 
 
 class IsolationTelemetry(Strict):
@@ -74,6 +76,8 @@ def export(data, exp, mode):
         rows = audit_baseline(data, exp, mode)
     elif mode == "llm_i_adapted":
         rows = audit_llm_i(data, exp)
+    elif mode == EAIG_ADAPTED:
+        rows = audit_eaig_adapted(data, exp)
     else:
         rows = validate(data, exp, mode)
     require(rows.keys() == index.keys(), "Task index mismatch")

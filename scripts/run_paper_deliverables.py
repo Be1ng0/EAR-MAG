@@ -11,18 +11,37 @@ _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
+from baselines.eaig_baseline import (  # noqa: E402
+    DEFAULT_BUDGET as EAIG_DEFAULT_BUDGET,
+)
+from baselines.eaig_baseline import (  # noqa: E402
+    METHOD as EAIG_ADAPTED,
+)
+from baselines.eaig_baseline import (  # noqa: E402
+    EaigPredictionOutput,
+    audit_eaig_adapted,
+    validate_budget,
+)
 from baselines.llm_i_adapter import METHOD as LLM_I  # noqa: E402
 from baselines.llm_i_adapter import LlmIPredictionOutput, audit_llm_i, load_system_prompt  # noqa: E402
 from baselines.llm_i_adapter import check_batch as check_llm_i_batch  # noqa: E402
 from config import ROOT, Config  # noqa: E402
 from schemas.dataset_io import EvalSample, KBMediaItem, KBTextItem, read_rows, unique  # noqa: E402
 from schemas.prediction_io import MODES, PredictionOutput  # noqa: E402
-from scripts import export_eval, run_baselines, run_batch, run_llm_i, validate_outputs  # noqa: E402
+from scripts import (  # noqa: E402
+    export_eval,
+    run_baselines,
+    run_batch,
+    run_eaig_baseline,
+    run_llm_i,
+    validate_outputs,
+)
 
 SUITES = {
     "main4": MODES,
     "baselines": (*run_baselines.BASELINES, LLM_I),
     "all8": (*MODES, *run_baselines.BASELINES, LLM_I),
+    "all9": (*MODES, EAIG_ADAPTED, *run_baselines.BASELINES, LLM_I),
 }
 
 
@@ -39,6 +58,7 @@ def build_parser() -> argparse.ArgumentParser:
         parser.add_argument(f"--{setting}", action=argparse.BooleanOptionalAction)
     parser.add_argument("--generation_candidates", choices=(1, 3, 9), type=int)
     parser.add_argument("--clip_dir")
+    parser.add_argument("--eaig_budget", choices=(3, 9), type=int, default=EAIG_DEFAULT_BUDGET)
     parser.add_argument("--hybrid_threshold", type=float, default=run_baselines.DEFAULT_HYBRID_THRESHOLD)
     parser.add_argument("--require-clip", action="store_true")
     parser.add_argument("--system-prompt-file", type=Path)
@@ -54,7 +74,7 @@ def selected_methods(args):
     if args.methods is None:
         return SUITES[args.suite]
     methods = tuple(dict.fromkeys(name.strip() for name in args.methods.split(",")))
-    invalid = [name for name in methods if name not in SUITES["all8"]]
+    invalid = [name for name in methods if name not in SUITES["all9"]]
     if invalid:
         raise ValueError(f"Invalid --methods entries: {', '.join(repr(name) for name in invalid)}")
     return methods
@@ -63,6 +83,8 @@ def selected_methods(args):
 def preflight(args, cfg, methods):
     data = args.data
     for method in methods:
+        if method == EAIG_ADAPTED:
+            continue
         check = check_llm_i_batch if method == LLM_I else run_batch.check_batch
         check(data, cfg, method)
     samples = unique(read_rows(data / "eval_dataset.jsonl", EvalSample))
@@ -72,10 +94,22 @@ def preflight(args, cfg, methods):
         # EvalSample derives language lazily from the task text.
         _ = sample.language
     kb = data / "internal_media_kb"
-    if any(method not in ("zero_shot", LLM_I) for method in methods):
+    if any(method not in ("zero_shot", LLM_I, EAIG_ADAPTED) for method in methods):
         unique(read_rows(kb / "kb_text.jsonl", KBTextItem), "record_id")
-    if any(method != "zero_shot" for method in methods):
+    if any(method not in ("zero_shot", EAIG_ADAPTED) for method in methods):
         unique(read_rows(kb / "kb_media.jsonl", KBMediaItem), "media_id")
+    if EAIG_ADAPTED in methods:
+        validate_budget(args.eaig_budget)
+        if not (cfg.mock_llm or cfg.mock_media):
+            from backends.clip_local import resolve_clip_dir
+
+            resolve_clip_dir(cfg.clip_dir)
+    if args.require_clip and any(
+        method in methods for method in ("newsimages_adapted", "rule_based_hybrid")
+    ):
+        from backends.clip_local import resolve_clip_dir
+
+        resolve_clip_dir(cfg.clip_dir)
     if "rule_based_hybrid" in methods:
         run_baselines.validate_hybrid_threshold(args.hybrid_threshold)
     if LLM_I in methods:
@@ -110,6 +144,10 @@ def audit_config_path(path, args):
 def run_method(args, cfg, exp, method):
     if method in MODES:
         return run_batch.run(cfg, args.data, exp, method, limit=args.limit)
+    if method == EAIG_ADAPTED:
+        return run_eaig_baseline.run_eaig_adapted(
+            cfg, args.data, exp, limit=args.limit, budget=args.eaig_budget
+        )
     if method == LLM_I:
         return run_llm_i.run_llm_i(
             cfg,
@@ -130,6 +168,8 @@ def run_method(args, cfg, exp, method):
 def audit_method(data, exp, method, *, allow_incomplete):
     if method in MODES:
         return validate_outputs.validate(data, exp, method, allow_incomplete=allow_incomplete)
+    if method == EAIG_ADAPTED:
+        return audit_eaig_adapted(data, exp, allow_incomplete=allow_incomplete)
     if method == LLM_I:
         return audit_llm_i(data, exp, allow_incomplete=allow_incomplete)
     return run_baselines.audit_baseline(data, exp, method, allow_incomplete=allow_incomplete)
@@ -139,6 +179,8 @@ def summarize_saved_predictions(path, method):
     """Report readable rows even when completeness or isolation checks fail."""
     if method in MODES:
         schema = PredictionOutput
+    elif method == EAIG_ADAPTED:
+        schema = EaigPredictionOutput
     elif method == LLM_I:
         schema = LlmIPredictionOutput
     else:

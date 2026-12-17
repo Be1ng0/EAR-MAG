@@ -45,7 +45,7 @@ python -m pytest -q
 4. **撰写短评与实现配图**。直接展示时围绕选定画面写作。参考引导生成（Step 4-B）围绕观点切入点提取最多两条客观视觉线索，遵循事实白名单。多候选模式结合 CLIP、命题判断和立场关系排序，区分立场一致、中性与冲突。候选来源、提示、排序与入选编号记录在 `outputs/<实验名>/<方法>/generation/`。
 5. **盲审与修复**。分别诊断文本、图片和图文协同错误，同一轮可记录多个错误标签。检索图未通过媒体盲审时，有合格候选且有剩余轮次就先换图，再按需回退生成。回退参考会排除被否决的图片、同源记录及隔离表命中项。通过检查后可进入视频阶段。
 
-### 八种对比方法
+### 九种对比方法
 
 | 方法 | 运行入口 | 路径 |
 |---|---|---|
@@ -53,7 +53,8 @@ python -m pytest -q
 | `pure_retrieval` | `python -m scripts.run_batch --mode pure_retrieval` | 复用检索素材并围绕画面写作 |
 | `always_generate` | `python -m scripts.run_batch --mode always_generate` | 可使用内部文本证据，配图始终生成 |
 | `full_adaptive` | `python -m scripts.run_batch --mode full_adaptive` | 自适应路由、盲审与回退 |
-| B4 `newsimages_adapted` | `python -m scripts.run_baselines --baseline newsimages_adapted` | 适配 NewsImages 的文字到图片检索 |
+| B2 `eaig_adapted` | `python -m scripts.run_eaig_baseline` | 纯多候选生成与三维图重排（`--budget 3` 或 `9`，真实模式需本地 `--clip_dir`） |
+| B4 `newsimages_adapted` | `python -m scripts.run_baselines --baseline newsimages_adapted` | 适配 NewsImages 的文字到图片检索（传 `--clip_dir` 与 `--require-clip` 启用本地 OpenCLIP） |
 | B5 `caption_rag` | `python -m scripts.run_baselines --baseline caption_rag` | 使用检索图描述引导生成 |
 | B7 `rule_based_hybrid` | `python -m scripts.run_baselines --baseline rule_based_hybrid` | 以固定阈值决定复用原图或参考候选图生成 |
 | B8 `llm_i_adapted` | `python -m scripts.run_llm_i` | 严格五原则适配层 |
@@ -93,11 +94,11 @@ python -m scripts.import_eval "$HOME/Downloads/评测集.zip" \
 
 导入保留原包中的全部任务，包括标注需重采的事件，并沿用原始任务 ID 作为 `sample_id`。评分文件、原始参考媒体和 `task_index.json` 保存在同级的 `data/paper_20261215_kb_scoring`。导入按屏蔽 ID、来源网址、规范化后相同的文本和字节相同的媒体排除参考项。查看 `batch.json` 确认覆盖和 `kb_ready`。真实四模式要求每个事件有文本或可检索图片，且整库有图片。省略 `--kb` 可做四模式离线联调，真实调用仅开放 `zero_shot`。
 
-用一键入口离线生成八种方法、逐方法自检并导出 D2。它把运行结果、自检状态和导出路径写入 `outputs/paper_check/deliverable_manifest.json`。首次核对运行计划可追加 `--dry-run`。使用 `--limit` 试跑时，本次运行跳过 D2 导出。真实运行时添加 `--config configs/openlux.yaml`，并使用新的实验名。
+用一键入口离线生成八种或九种方法（`--suite all8` 不含 B2，`--suite all9` 含 B2 `eaig_adapted`）、逐方法自检并导出 D2。它把运行结果、自检状态和导出路径写入 `outputs/paper_check/deliverable_manifest.json`。首次核对运行计划可追加 `--dry-run`。使用 `--limit` 试跑时，本次运行跳过 D2 导出。真实运行时添加 `--config configs/openlux.yaml` 并使用新的实验名；启用本地 OpenCLIP 检索及 B2 真实三维重排时，另传 `--clip_dir models/openclip-vit-b-32`（`models/` 不入库，需先安装 `requirements-clip.txt` 并将含 `model.safetensors` 的权重放到本地目录）。
 
 ```sh
 python -m scripts.run_paper_deliverables --data data/paper_20261215_kb \
-  --exp_name paper_check --suite all8 --no-enable_video --export-d2
+  --exp_name paper_check --suite all9 --no-enable_video --export-d2
 ```
 
 也可逐个调用入口，在同一实验名下生成、自检，再统一导出。
@@ -107,6 +108,8 @@ python -m scripts.run_batch --data data/paper_20261215_kb \
   --exp_name paper_check --mode all --no-enable_video
 python -m scripts.validate_outputs --data data/paper_20261215_kb \
   --exp_name paper_check --mode all
+python -m scripts.run_eaig_baseline --data data/paper_20261215_kb \
+  --exp_name paper_check --budget 3 --audit
 python -m scripts.run_baselines --data data/paper_20261215_kb \
   --exp_name paper_check --baseline all --audit
 python -m scripts.run_llm_i --data data/paper_20261215_kb \
