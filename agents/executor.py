@@ -123,6 +123,15 @@ class VisualTranslator:
             + _reference_notes_prompt(plan)
             + cue_prompt(cues)
         )
+        evidence = getattr(plan, "event_evidence", None)
+        if evidence:
+            prompt += (
+                "\n命题（观点不作事实）：" + s.proposition + "\n视觉约束：" + evidence.model_dump_json()
+                + "\n主体与关键行动放在同一构图中，让读者遮住标题也能识别争议机制。"
+                "优先用可核实的物品、流程、空间对比呈现独特细节。争议或拟议事项用示意图，"
+                "不得暗示已经实施或证实。确有必要才保留材料原有的简短标识。"
+                "严禁擅加钟面时间、日期、价格、引语、人物身份或数字图表。"
+            )
         if s.language == "en":
             prompt += "\n目标输出语言为英文（en）：image_prompt 必须纯英文且严禁任何汉字，画面禁止出现中文文字或中文标签。"
         if self.chat.cfg.mock_llm:
@@ -222,6 +231,9 @@ class CoModalExecutor:
         error_sources = getattr(critique, "error_sources", [])
         if error_sources:
             revision += "\n请针对这些错误调整画面：" + json.dumps(error_sources, ensure_ascii=False)
+        if critique and getattr(plan, "event_evidence", None):
+            revision += "\n删除或纠正：" + json.dumps(critique.factual_conflicts, ensure_ascii=False)
+            revision += "\n补画以下可核验关系：" + json.dumps(critique.missing_visual_anchors, ensure_ascii=False)
         count = self.chat.cfg.generation_candidates
         scripts = {}
         images = {}

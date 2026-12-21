@@ -70,10 +70,15 @@ def resume(path):
     return unique(read_rows(path, PredictionOutput))
 
 
-def run(cfg, data, exp, mode, limit=None):
+def run(cfg, data, exp, mode, limit=None, *, sample_ids=None):
     samples = unique(read_rows(data / "eval_dataset.jsonl", EvalSample))
     if not samples:
         raise ValueError("Empty dataset")
+    selected = list(samples.values())
+    if sample_ids is not None:
+        if not sample_ids or len(set(sample_ids)) != len(sample_ids) or set(sample_ids) - samples.keys():
+            raise ValueError("Expected distinct, known sample IDs")
+        selected = [samples[sid] for sid in sample_ids]
     manifest(exp, data, cfg, mode)
     path = exp / f"predictions_{mode}.jsonl"
     done = resume(path)
@@ -83,7 +88,7 @@ def run(cfg, data, exp, mode, limit=None):
         for rel in (row.output.image_path, row.output.video_path):
             if rel and not safe_path(exp.parent.parent, rel).is_file():
                 raise ValueError(f"Missing saved media for {sid}: {rel}")
-    pending = [s for s in list(samples.values())[:limit] if s.sample_id not in done]
+    pending = [s for s in selected[:limit] if s.sample_id not in done]
     print(mode, "completed:", len(done), "pending:", len(pending))
     if not pending:
         return 0
@@ -131,10 +136,15 @@ def main():
     ap.add_argument("--video_resolution", choices=["540p", "720p", "1080p"])
     ap.add_argument("--video_aspect_ratio", choices=["16:9", "9:16", "1:1"])
     ap.add_argument("--t2v_model")
-    ap.add_argument("--limit", type=int)
+    selection = ap.add_mutually_exclusive_group()
+    selection.add_argument("--limit", type=int)
+    selection.add_argument("--sample_ids", nargs="+")
     ap.add_argument("--workers", type=int)
     ap.add_argument("--generation_candidates", type=int, choices=[1, 3, 9])
     ap.add_argument("--clip_dir")
+    ap.add_argument("--event_generate_only", action="store_true", default=None,
+                    help="Diagnostic: exercise the generation branch on selected image tasks")
+    ap.add_argument("--event_review", action=argparse.BooleanOptionalAction, default=None)
     for name in ("mock_media", "mock_llm", "enable_video", "enable_web_search"):
         ap.add_argument("--" + name, action=argparse.BooleanOptionalAction, default=None)
     args = ap.parse_args()
@@ -142,9 +152,13 @@ def main():
     if overrides.get("target_modality") == "video" and overrides.get("enable_video") is None:
         overrides["enable_video"] = True
     cfg = Config.load(args.config, **overrides)
+    if cfg.event_generate_only and not (
+        cfg.event_review and cfg.target_modality == "image" and args.mode == "full_adaptive"
+    ):
+        ap.error("--event_generate_only requires --event_review --mode full_adaptive in image mode")
     exp = experiment(args.exp_name)
     check_batch(args.data, cfg, args.mode)
-    failures = sum(run(cfg, args.data, exp, mode, args.limit) for mode in modes(args.mode))
+    failures = sum(run(cfg, args.data, exp, mode, args.limit, sample_ids=args.sample_ids) for mode in modes(args.mode))
     if failures:
         raise SystemExit(f"{failures} failures, see {exp}/errors_*.jsonl")
 

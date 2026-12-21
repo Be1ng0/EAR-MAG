@@ -38,8 +38,9 @@ def _mock_blind_eval(text: str) -> BlindEval:
 
 
 class DirectBlindCritic:
-    def __init__(self, chat):
+    def __init__(self, chat, *, event_review=False):
         self.chat = chat
+        self.event_review = event_review
 
     @stage("review")
     def blind_evaluate(self, *, background, proposition, language, text, image_path):
@@ -54,7 +55,28 @@ class DirectBlindCritic:
         )
         if self.chat.cfg.mock_llm:
             return _mock_blind_eval(text)
-        return self.chat.ask(prompt, BlindEval, image=image_path)
+        if not self.event_review:
+            return self.chat.ask(prompt, BlindEval, image=image_path)
+        prompt += (
+            "\n在同一 JSON 增加四项。只依据画面、事件材料和命题核查图片，禁止用正文补足画面。"
+            "event_consistency 整数 0严重矛盾/1明显越界/2轻微事实偏差/3无冲突，"
+            "检查图内引语、数字、身份、事件结果，不因通用性或纯审美扣分。"
+            "event_specificity 整数 0无关/1仅通用主题/2可见关键行为或机制/3另有可核验专属细节。"
+            "标题口号不能代替机制。missing_visual_anchors 与 factual_conflicts 为字符串数组，"
+            "分别列缺失的具体动作关系和画面事实问题。低于2分必须填对应数组及 critique_media。"
+            "factual_score、factual_violations、relevance_ok 和 language_ok 此时仅判断正文，"
+            "图片问题只归入媒体字段，图片语种问题计入 media_quality_ok。"
+        )
+
+        def validate_event(r):
+            if r.event_consistency is None or r.event_specificity is None:
+                raise ValueError("Both event scores required")
+            if r.event_consistency < 2 and not r.factual_conflicts:
+                raise ValueError("Describe factual_conflicts")
+            if r.event_specificity < 2 and not r.missing_visual_anchors:
+                raise ValueError("Describe missing_visual_anchors")
+
+        return self.chat.ask(prompt, BlindEval, image=image_path, check=validate_event)
 
     @stage("review")
     def blind_evaluate_video(
@@ -97,6 +119,8 @@ def diagnose_error_sources(blind, target_stance, current_route) -> list[str]:
         ("text_stance_mismatch", blind.blind_text_stance != target_stance),
         ("text_factual_violation", blind.factual_score < 4 or bool(blind.factual_violations)),
         ("text_language_mismatch", not blind.language_ok),
+        ("media_event_conflict", blind.event_consistency is not None and blind.event_consistency < 2),
+        ("media_generic", blind.event_specificity is not None and blind.event_specificity < 2),
         ("media_stance_conflict", conflict(blind, target_stance)),
         ("media_irrelevant", blind.blind_media_stance == "irrelevant"),
         ("media_quality_or_watermark", not blind.media_quality_ok),
@@ -122,6 +146,10 @@ def _media_defect_reason(blind, opposite, *, retrieved=False, modality="image"):
         prefix = "retrieved_video" if modality == "video" else "retrieved_image"
     else:
         prefix = "generated_media"
+    if blind.event_consistency is not None and blind.event_consistency < 2:
+        return f"{prefix}_event_conflict"
+    if blind.event_specificity is not None and blind.event_specificity < 2:
+        return f"{prefix}_generic"
     if opposite:
         return f"{prefix}_stance_conflict"
     if blind.blind_media_stance == "irrelevant":

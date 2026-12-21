@@ -1,4 +1,5 @@
 import inspect
+import json
 
 from pydantic import Field
 
@@ -11,12 +12,13 @@ from backends.llm_vlm import render
 from pipeline.observer import stage
 from retriever.isolation_filter import IsolationFilter
 from schemas.dataset_io import Nonempty, Strict, safe_path
-from schemas.prediction_io import ImageRoute, Relation, VisualDecision
+from schemas.prediction_io import EventEvidence, ImageRoute, Relation, VisualDecision
 
 from .parser import inputs
 
 
 class Plan(Strict):
+    event_evidence: EventEvidence | None = None
     chosen_aspect: Nonempty
     supporting_points: list[str]
     image_route: ImageRoute
@@ -206,8 +208,17 @@ class StrategistRouter:
                 reference_media_ids=selected_refs,
             )
 
+        event_review = getattr(cfg, "event_review", False) and allow_retrieve_display and not pure
+
         def check(plan):
             display = plan.image_route == "RETRIEVE_DISPLAY"
+            if event_review:
+                evidence = plan.event_evidence
+                if evidence is None:
+                    raise ValueError("Include event_evidence")
+                if display and (plan.selected_media_id not in inspected or
+                                min(evidence.display_ec or 0, evidence.display_es or 0) < 2):
+                    raise ValueError("Only inspected images with EC and ES >=2 may be displayed. Otherwise generate.")
             if display and (not allow_retrieve_display or force_image):
                 raise ValueError("Image retrieval disabled")
             if pure and not display:
@@ -241,6 +252,7 @@ class StrategistRouter:
                 if plan.visual_decision == "text_only_generate" and plan.reference_media_ids:
                     raise ValueError("text_only_generate must not set reference_media_ids")
 
+        inspected = []
         vision_paths = []
         if kb_root is not None and candidate_images:
             for item in candidate_images:
@@ -252,6 +264,21 @@ class StrategistRouter:
                     continue
                 if path.is_file():
                     vision_paths.append(path)
+                    inspected.append(item.media_id)
+
+        if event_review:
+            prompt += (
+                "\n事件材料优先于检索文字和观点：" + s.background.model_dump_json()
+                + "\n随附图片依序为：" + json.dumps(inspected)
+                + "\n顶层增加 event_evidence 对象，包含 event_subject、core_mechanism 两个字符串，"
+                "visual_anchors（至少一个具体动作或关系）、verified_details（可对照材料的专属线索）、"
+                "forbidden_details（未经证实的数字、归因或结果）三个字符串数组。"
+                "逐图核对字幕、引语和数字。仅可直出已看过且 EC、ES 均≥2 的候选，"
+                "在 event_evidence 内填 display_ec 和 display_es 整数，生成时均为 null。"
+                "EC 0严重矛盾/1明确越界/2轻微偏差/3无冲突，ES 0无关/1通用/2机制/3机制加专属细节。"
+                "若只见场景或字幕越界，优先参考可核验的物体结构重新画出机制，禁止照搬字幕或假造现场。"
+                "冲突素材不作参考，无合格参考则按事实生成。"
+            )
 
         plan = self._ask_plan(prompt, check, vision_paths)
 

@@ -107,7 +107,8 @@ class Pipeline:
         start = time.monotonic()
         mode, cfg = self.mode, self.cfg
         executor = CoModalExecutor(chat, self.kb, work, adaptive=mode == "full_adaptive")
-        critic = DirectBlindCritic(chat)
+        event_review = mode == "full_adaptive" and cfg.event_review and self.video_stage is None
+        critic = DirectBlindCritic(chat, event_review=event_review)
         router = StrategistRouter(chat)
         adaptive = mode == "full_adaptive"
         reviewed = adaptive or mode == "always_generate"
@@ -132,6 +133,7 @@ class Pipeline:
                 bundle,
                 mode != "always_generate",
                 pure=mode == "pure_retrieval",
+                force_image=event_review and cfg.event_generate_only,
                 kb_root=self.kb,
             )
             initial = final = plan.image_route
@@ -158,6 +160,7 @@ class Pipeline:
                         bundle, s, draft.item, tried_media_ids, rejected_record_ids
                     )
                     if plan.image_route == "RETRIEVE_DISPLAY"
+                    and not event_review
                     and n < cfg.max_reflection_rounds
                     and retrieved_switches < 1
                     else None
@@ -285,6 +288,7 @@ class Pipeline:
                 leakage_check_passed=bundle.leakage_check_passed,
             ),
             trace=dict(
+                event_evidence=plan.event_evidence if plan else None,
                 chosen_aspect=plan.chosen_aspect if plan else None,
                 retrieved_text_ids=[r.record_id for r in bundle.texts],
                 retrieved_media_ids=[r.media_id for r in bundle.media],

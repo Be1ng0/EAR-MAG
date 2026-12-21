@@ -13,7 +13,21 @@ VisualDecision = Literal["direct_display", "reference_guided", "text_only_genera
 Relation = Literal["mechanism", "scene", "reinforce", "neutral_ground"]
 
 
+class EventEvidence(Strict):
+    event_subject: Nonempty
+    core_mechanism: Nonempty
+    visual_anchors: list[Nonempty] = Field(min_length=1)
+    verified_details: list[Nonempty]
+    forbidden_details: list[Nonempty]
+    display_ec: int | None = Field(default=None, ge=0, le=3)
+    display_es: int | None = Field(default=None, ge=0, le=3)
+
+
 class BlindEval(Strict):
+    event_consistency: int | None = Field(default=None, ge=0, le=3)
+    event_specificity: int | None = Field(default=None, ge=0, le=3)
+    missing_visual_anchors: list[Nonempty] = Field(default_factory=list)
+    factual_conflicts: list[Nonempty] = Field(default_factory=list)
     relevance_ok: bool
     blind_text_stance: Literal["support", "oppose", "unclear"]
     blind_media_stance: Literal["support", "oppose", "neutral", "irrelevant"]
@@ -82,6 +96,7 @@ class RoutingTelemetry(Strict):
 
 
 class Trace(Strict):
+    event_evidence: EventEvidence | None = None
     chosen_aspect: str | None
     retrieved_text_ids: list[str]
     retrieved_media_ids: list[str]

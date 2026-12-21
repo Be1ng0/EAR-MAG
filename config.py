@@ -13,6 +13,8 @@ class Config(Strict):
     provider: Literal["generic", "openlux"] = "generic"
     target_modality: Literal["image", "video"] = "image"
     generation_candidates: Literal[1, 3, 9] = 1
+    event_review: bool = False
+    event_generate_only: bool = False
     clip_dir: Nonempty | None = None
     visual_vector_weight: float = Field(default=0.35, ge=0.0, le=1.0)
     video_image_exp: str | None = Field(default=None, pattern=r"^[\w-][\w.-]{0,100}$", exclude=True)
