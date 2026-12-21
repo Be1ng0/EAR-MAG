@@ -31,6 +31,7 @@ from baselines.scmapr_baseline import (  # noqa: E402
 from baselines.scmapr_baseline import METHOD as SCMAPR_ADAPTED  # noqa: E402
 from baselines.scmapr_baseline import ScmaprPredictionOutput, audit_scmapr_adapted  # noqa: E402
 from config import ROOT, Config  # noqa: E402
+from pipeline.image_video import load_image_rows, video_manifest  # noqa: E402
 from schemas.dataset_io import EvalSample, KBMediaItem, KBTextItem, read_rows, unique  # noqa: E402
 from schemas.prediction_io import MODES, PredictionOutput  # noqa: E402
 from scripts import (  # noqa: E402
@@ -61,6 +62,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--suite", choices=SUITES, default="all8")
     parser.add_argument("--methods", help="Comma-separated method names, overriding --suite")
     parser.add_argument("--modality", dest="target_modality", choices=("image", "video"))
+    parser.add_argument("--video_image_exp", help="同方法、同题的图文实验名")
     parser.add_argument("--video_duration", type=int)
     parser.add_argument("--video_resolution", choices=("540p", "720p", "1080p"))
     parser.add_argument("--video_aspect_ratio", choices=("16:9", "9:16", "1:1"))
@@ -96,11 +98,20 @@ def selected_methods(args):
 
 def preflight(args, cfg, methods):
     data = args.data
+    if args.suite == "video_all" and cfg.target_modality != "video":
+        raise ValueError("video_all requires --modality video")
+    if cfg.target_modality == "video":
+        if not set(methods) <= set(SUITES["video_all"]):
+            raise ValueError("请选择 --suite video_all 或其中的视频方法")
+        for method in methods:
+            video_manifest(cfg, run_batch.experiment(args.exp_name), method)
     for method in methods:
         if method in (EAIG_ADAPTED, SCMAPR_ADAPTED):
             continue
         check = check_llm_i_batch if method == LLM_I else run_batch.check_batch
         check(data, cfg, method)
+        if cfg.target_modality == "video" and cfg.video_image_exp:
+            load_image_rows(cfg, data, run_batch.experiment(args.exp_name), method)
     samples = unique(read_rows(data / "eval_dataset.jsonl", EvalSample))
     if not samples:
         raise ValueError(f"Empty evaluation dataset: {data}")
@@ -120,7 +131,7 @@ def preflight(args, cfg, methods):
             from backends.clip_local import resolve_clip_dir
 
             resolve_clip_dir(cfg.clip_dir)
-    if args.require_clip and any(
+    if args.require_clip and not (cfg.target_modality == "video" and cfg.video_image_exp) and any(
         method in methods for method in ("newsimages_adapted", "rule_based_hybrid")
     ):
         from backends.clip_local import resolve_clip_dir
@@ -287,7 +298,7 @@ def print_summary(entries, modality="image"):
     if modality == "video":
         print(
             f"\n{'Method':<22} {'Status':<8} {'Done':>6} {'Audit':<5} "
-            f"{'Ret.':>5} {'Ref2V':>5} {'T2V':>5} {'None':>5}  D2"
+            f"{'Ret.':>5} {'I2V':>5} {'T2V':>5} {'None':>5}  D2"
         )
         for method, entry in entries.items():
             audit = "pass" if entry["audit_passed"] else "fail"

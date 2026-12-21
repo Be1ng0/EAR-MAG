@@ -88,7 +88,7 @@ class Trace(Strict):
     image_prompt: str | None
     video_motion_prompt: str | None
     video_prompt: str | None = None
-    visual_reference_notes: dict[str, str | list[str]] | None = None
+    visual_reference_notes: dict[str, str | list[str] | None] | None = None
     critic_history: list[Round]
 
 

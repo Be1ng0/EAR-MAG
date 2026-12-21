@@ -53,8 +53,9 @@ def run_scmapr_adapted(
     for sid, row in done.items():
         if sid not in samples or row.method != METHOD:
             raise ValueError(f"Unexpected completed row: {sid}")
-        if row.output.video_path and not safe_path(exp.parent.parent, row.output.video_path).is_file():
-            raise ValueError(f"Missing saved media for {sid}: {row.output.video_path}")
+        for rel in (row.output.image_path, row.output.video_path):
+            if not rel or not safe_path(exp.parent.parent, rel).is_file():
+                raise ValueError(f"Missing saved media for {sid}: {rel}")
         if not (exp / METHOD / "generation" / f"{sid}.json").is_file():
             raise ValueError(f"Missing generation log for {sid}")
 

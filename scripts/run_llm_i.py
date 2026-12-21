@@ -10,6 +10,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -61,8 +62,10 @@ def _ensure_manifest(adapter: LlmIAdapter, samples: dict) -> None:
     path = exp / MANIFEST
     if path.exists():
         saved = json.loads(path.read_bytes())
-        # Worker count can change on resume without changing any sample inputs.
-        record["config"]["workers"] = saved["config"]["workers"]
+        # Runtime scheduling knobs can change on resume without changing sample inputs.
+        for runtime_key in ("workers", "sample_retries", "timeout"):
+            if runtime_key in saved.get("config", {}):
+                record["config"][runtime_key] = saved["config"][runtime_key]
         if saved != record:
             raise ValueError("B8 manifest drift：输入、系统提示词或配置已变化，请使用新的 --exp_name")
     else:
@@ -124,12 +127,21 @@ def run_llm_i(
         pending = [sample for sample in list(samples.values())[:limit] if sample.sample_id not in done]
         print(METHOD, "completed:", len(done), "pending:", len(pending))
         failures = 0
+        def attempt(sample: EvalSample):
+            for i in range(cfg.sample_retries + 1):
+                try:
+                    return adapter.run_sample(sample)
+                except Exception:
+                    if i == cfg.sample_retries:
+                        raise
+                    time.sleep(2**i)
+
         with (
             path.open("a", encoding="utf-8") as stream,
             error_path.open("a", encoding="utf-8") as errors,
             ThreadPoolExecutor(cfg.workers) as pool,
         ):
-            futures = {pool.submit(adapter.run_sample, sample): sample.sample_id for sample in pending}
+            futures = {pool.submit(attempt, sample): sample.sample_id for sample in pending}
             for future in as_completed(futures):
                 try:
                     row = future.result()

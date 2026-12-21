@@ -28,7 +28,7 @@ class Plan(Strict):
     visual_concept: str | None
     visual_decision: VisualDecision | None = None
     reference_media_ids: list[str] = Field(default_factory=list)
-    visual_reference_notes: dict[str, str | list[str]] | None = None
+    visual_reference_notes: dict[str, str | list[str] | None] | None = None
 
 
 def _rejected_sets(rejected):

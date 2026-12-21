@@ -39,28 +39,28 @@ python -m pytest -q
 
 ### 五阶段多智能体流程（支持 `image` / `video` 双模态并行）
 
-通过 `target_modality`（CLI `--modality image|video`）控制输出模态 $m$：`image` 模式输出 `(T, I)`，`video` 模式输出 `(T, V)`（生成视频满足 5–10 秒、统一 16:9、720p、1–2 场景及明确主体动作/状态变化，纯检索原视频不限）。
+通过 `--modality image|video` 选择实验。`image` 输出文案和图片，`video` 输出文案、**一张底图**和**由该图生成的视频**。视频实验统一使用单图 I2V，默认 5 秒、16:9、720p。
 
-1. **解析事实与观点切入点**。从背景提取事实白名单，先确定目标立场的具体观点切入点与论据，再围绕同一切入点生成文本证据和视觉查询。`image` 模式聚焦主体、场景与空间关系；`video` 模式进一步描述 1–2 场景内的主体行为、动作过程或状态变化。
-2. **事件内检索**。应用隔离表后，以 BM25Plus 和余弦相似度混排。配置本地 `clip_dir` 后，图片及带关键帧的视频检索可按 `visual_vector_weight` 融合 CLIP 图文相似度，并将原图、视频代表性关键帧及检索分数一并送入 Step 3。
-3. **看图/关键帧与统一三级路由**。真实路由最多把三张可读候选原图或视频关键帧交给 VLM，区分直接展示价值与视觉参考价值，在 `RETRIEVE_DISPLAY`（直接复用真实图片或视频）、`REFERENCE_GENERATE`（`reference_guided` 参考引导生成）与 `DIRECT_GENERATE`（`text_only_generate` 自主生成）间决策，并在选择参考引导时直接提取结构化 `visual_reference_notes`。无水印和轻度水印的合格图可直接展示，中度水印图只可作为参考，重度水印图排除。
-4. **撰写短评与分模态视觉执行**。直接展示时围绕选定素材写作。参考引导生成复用 Step 3 提取的 `visual_reference_notes` 及视觉线索，遵循事实白名单：图片分支走文生图（多候选结合 CLIP、命题与立场关系重排），视频分支按路径调用参考图生视频（Ref2V / I2V）或纯文本生视频（T2V）。候选来源、提示、排序与入选编号记录在 `outputs/<实验名>/<方法>/generation/`。
-5. **跨模态盲审与修复**。分别诊断文本、媒体和跨模态协同错误，同一轮可记录多个错误标签；`video` 模式均匀抽取 3 帧关键帧送 VLM 多图盲审。检索素材未通过媒体盲审时，有合格候选且有剩余轮次就先换候选（`SWITCH_RETRIEVED_IMAGE` / `SWITCH_RETRIEVED_VIDEO`），再按需回退生成。
+1. **确定底图和文案**。正式配置 `configs/openlux_video.yaml` 默认从 `outputs/paper_image_live` 按方法和 `sample_id` 读取定稿，核对数据集、身份、立场、语种及隔离记录。四个主方法、B5 和 B7 共复用 600 对图文。缺图或身份不符会报错。SCMAPR 单独优化方案并生成开场图。
+2. **从头运行时先做图文实验**。未配置 `video_image_exp` 时，各方法执行自己的图文流程。主方法从背景提取事实和观点，执行事件内隔离检索。自适应路由会选择直接用图、参考合规线索生成或纯文本生图。多候选重排和换图都在底图定稿前完成。
+3. **固定图文**。原图逐字节保存到 `<方法>/images/`。视频输入按比例缩放，必要时补黑边，保留完整构图。视觉模型根据图片和短评描述可见主体的自然动作，图表或静物可用轻微运镜。SCMAPR 使用其优化方案中的动作。
+4. **单图生成**。只把这一张图和动作提示送入 `/ent/v2/img2video`。不复用原视频，不传多张参考图，不回退文生视频。MP4 保存到 `<方法>/videos/`。D2 的 `output` 同时保留 `image_path` 和 `video_path`，`video_source` 固定为 `i2v_generated`。
+5. **分开记录审核**。`full_adaptive` 和 `always_generate` 保留图文阶段的 `trace.critic_history` 和 `internal_critic_passed`。视频另抽 3 帧盲审，有画面问题时固定底图和文案，仅重试动作，保留得分最高的视频。`<方法>/i2v/<sample_id>.json` 记录图像及视频哈希、实际提示词和适用的视频审核记录。复用图文的耗时及 token 仅计视频阶段，SCMAPR 计入首图生成，比较总成本时需另加各方法原图文成本。
 
 ### 对比方法（图文 9 种 / 图视 7 种）
 
 | 方法 | 运行入口 | 路径 |
 |---|---|---|
-| `zero_shot` | `python -m scripts.run_batch --mode zero_shot` | 直接生成短评与配图/短视频（支持 `--modality image\|video`） |
-| `pure_retrieval` | `python -m scripts.run_batch --mode pure_retrieval` | 复用检索图片或原视频并围绕素材写作 |
+| `zero_shot` | `python -m scripts.run_batch --mode zero_shot` | 直接生成短评和配图，视频由配图生成（支持 `--modality image\|video`） |
+| `pure_retrieval` | `python -m scripts.run_batch --mode pure_retrieval` | 复用检索图片并围绕素材写作，视频由该图生成 |
 | `always_generate` | `python -m scripts.run_batch --mode always_generate` | 可使用内部文本证据，图片或视频始终生成 |
 | `full_adaptive` | `python -m scripts.run_batch --mode full_adaptive` | 统一三级自适应路由、盲审与回退 |
 | B2 `eaig_adapted` | `python -m scripts.run_eaig_baseline` | 纯多候选生图与三维图重排（`--budget 3` 或 `9`，真实模式需本地 `--clip_dir`） |
 | B4 `newsimages_adapted` | `python -m scripts.run_baselines --baseline newsimages_adapted` | 适配 NewsImages 的文字到图片检索（传 `--clip_dir` 与 `--require-clip` 启用本地 OpenCLIP） |
-| B5 `caption_rag` | `python -m scripts.run_baselines --baseline caption_rag` | 使用检索描述引导生成图片或 T2V 短视频（支持 `--modality image\|video`） |
-| B7 `rule_based_hybrid` | `python -m scripts.run_baselines --baseline rule_based_hybrid` | 以固定阈值决定复用原图/原视频或参考生成（支持 `--modality image\|video`） |
+| B5 `caption_rag` | `python -m scripts.run_baselines --baseline caption_rag` | 使用检索描述引导生成图片，再按需做单图 I2V（支持 `--modality image\|video`） |
+| B7 `rule_based_hybrid` | `python -m scripts.run_baselines --baseline rule_based_hybrid` | 以固定阈值决定复用原图或生成底图（支持 `--modality image\|video`） |
 | B8 `llm_i_adapted` | `python -m scripts.run_llm_i` | 严格五原则适配层 |
-| 视频基线 `scmapr_adapted` | `python -m scripts.run_scmapr` | 适配 SCMAPR（ACL 2026 Findings）五阶段视频提示词自纠错优化 + T2V 直出 |
+| 视频基线 `scmapr_adapted` | `python -m scripts.run_scmapr` | 适配 SCMAPR（ACL 2026 Findings）五阶段提示词优化，先生成开场图，再做 I2V |
 
 B1 是四种主方法的第二组闭源配置。将 `scripts.run_batch` 的 `--config` 切换为 `configs/openlux_alt.yaml`，或用一键入口选择 `--suite main4` 并传入同一配置。B1 使用独立的 `--exp_name`，主配置使用 `configs/openlux.yaml`。
 
@@ -104,9 +104,14 @@ python -m scripts.import_eval "$HOME/Downloads/评测集.zip" \
 python -m scripts.run_paper_deliverables --data data/paper_20261215_kb \
   --exp_name paper_check --suite all9 --no-enable_video --export-d2
 
-# Text + Video（7 方法，5s / 16:9 / 720p）
+# 从上面的离线定稿生成模拟视频（7 方法，5s / 16:9 / 720p）
 python -m scripts.run_paper_deliverables --data data/paper_20261215_kb \
-  --exp_name paper_video_check --suite video_all --modality video --export-d2
+  --exp_name paper_video_check --suite video_all --video_image_exp paper_check --export-d2
+
+# 正式数据只预检，不调用模型。旧 paper_video_live 的 4 条结果单独保留。
+python -m scripts.run_paper_deliverables --data data/paper_20261215_kb \
+  --config configs/openlux_video.yaml --suite video_all --exp_name paper_video_i2v \
+  --video_image_exp paper_image_live --dry-run --export-d2
 ```
 
 也可逐个调用入口，在同一实验名下生成、自检，再统一导出。
@@ -144,9 +149,9 @@ python -m scripts.export_blind_eval --exp_name run01
 | --mode | 文案与图片 | 视频打开时 | 盲审 |
 |---|---|---|---|
 | zero_shot | 单次直接写文案和生图提示，跳过检索 | 从生成图片制作 | 无 |
-| pure_retrieval | 选取检索素材，围绕画面写作。无匹配媒体允许空 | 只复用原视频 | 无 |
+| pure_retrieval | 选取检索素材，围绕画面写作。无匹配媒体允许空 | 以检索图为底图生成视频 | 无 |
 | always_generate | 内部证据可用，禁止展示检索图和外部搜索 | 只从生成图片制作 | 有 |
-| full_adaptive | 选图或生成，检索图冲突可回退 | 优先复用合适的视频，否则使用通过检查的图 | 有 |
+| full_adaptive | 选图或生成，检索图冲突可回退 | 用定稿图片生成视频 | 有 |
 
 ### 批次管理
 
@@ -179,7 +184,7 @@ python -m scripts.validate_outputs --data data/rebuilt --exp_name rebuilt
 
 检索先限制事件并过滤记录、图片、视频和父视频，再执行 BM25Plus 与余弦相似度混排。默认余弦使用词频向量，中文按单字与双字切分。可开启语义嵌入服务。检索材料只用作观点和画面参考，事实白名单取自背景。检索与导出时均检查屏蔽 ID，不能替代上游对异名近重复、多语言翻译或同源素材的判重。
 
-文案与画面分别返工。盲审读取背景、命题、语言要求、文案和重编码后的图像字节，由本地规则单独比较目标立场。默认最多检查两次，末轮保留现有候选。保留各轮独立文件，优先选取相关且通过的版本。若所有轮都失败，仍交付得分最高的图文及失败记录，跳过视频。路由遥测在检索图实际转入生成时记录跨路径回退。
+文案与画面分别返工。盲审读取背景、命题、语言要求、文案和重编码后的图像字节，由本地规则单独比较目标立场。默认最多检查两次，末轮保留现有候选。保留各轮独立文件，优先选取相关且通过的版本。若所有轮都失败，仍交付得分最高的图文及失败记录。图文模式的附加视频会跳过该条，独立视频实验使用已定稿的图文并单独审核视频。路由遥测在检索图实际转入生成时记录跨路径回退。
 
 ## 接入真实服务时的配置
 
@@ -198,7 +203,7 @@ python -m scripts.check_openlux --online   # 只读账号模型列表，无法�
 python -m scripts.run_batch --config configs/openlux.yaml --data outputs/synthetic/fixture --exp_name openlux_one --mode always_generate --limit 1
 ```
 
-切换到 `full_adaptive` 时请换实验名。该模式可以直接选用检索图片。视频默认关闭，按需加 `--enable_video` 启用 4 秒 Vidu 视频。检索默认使用本地知识库。将 `embedding_model` 设为 `text-embedding-3-small` 会把查询和候选文本发给平台。联网搜索需要另配下表的检索网关。第四部分的裁判模型保留给独立评测。
+切换到 `full_adaptive` 时请换实验名。该模式可以直接选用检索图片。视频默认关闭，按需加 `--enable_video` 启用附加的单图 Vidu 视频。检索默认使用本地知识库。将 `embedding_model` 设为 `text-embedding-3-small` 会把查询和候选文本发给平台。联网搜索需要另配下表的检索网关。第四部分的裁判模型保留给独立评测。
 
 ### 自定义网关
 
@@ -208,7 +213,7 @@ python -m scripts.run_batch --config configs/openlux.yaml --data outputs/synthet
 |---|---|
 | EAR_LLM_BASE、EAR_LLM_KEY 和 EAR_VLM_BASE、EAR_VLM_KEY | 两套 OpenAI 兼容基础 URL 与凭据，需支持 Chat Completions 的 JSON 对象输出，VLM 还需支持内嵌 JPEG |
 | EAR_T2I_URL、EAR_T2I_KEY | 完整 POST 地址。api 模式发送 model、prompt、negative_prompt。images_api 模式把负向约束合入 prompt，仅发送 model 和 prompt，适配兼容的 Images 接口 |
-| EAR_I2V_URL、EAR_I2V_KEY | 完整 POST 地址，发送 model、image（JPEG data URI）、prompt、duration（4 秒） |
+| EAR_I2V_URL、EAR_I2V_KEY | 完整 POST 地址，发送 model、image（JPEG data URI）、prompt、duration、resolution |
 | EAR_WEB_URL、EAR_WEB_KEY | 可选检索网关。接收 event_id、text_query、visual_query，返回 texts 和 media 数组，逐条附 source_url。网关需将媒体缓存到知识库相对路径，结果来源另存于各方法 sources 目录 |
 | EAR_EMBEDDING_URL、EAR_EMBEDDING_KEY | 设置 embedding_model 后启用。接收 model 和 input 字符串数组，返回 data 数组及各项 index、embedding |
 

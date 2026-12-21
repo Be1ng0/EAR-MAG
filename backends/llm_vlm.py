@@ -34,7 +34,7 @@ def render(name, **values):
 
 
 def image_uri(path, *, max_side: int = 1600, quality: int = 92):
-    with Image.open(path) as im:
+    with (path.copy() if isinstance(path, Image.Image) else Image.open(path)) as im:
         im.thumbnail((max_side, max_side))
         buf = io.BytesIO()
         im.convert("RGB").save(buf, "JPEG", quality=quality)

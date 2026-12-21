@@ -9,6 +9,7 @@ from PIL import Image
 
 from agents.blind_critic import compute_composite_score, conflict, decide_action
 from backends.i2v_engine import check_video
+from pipeline.image_video import ROUTE, audit_pair
 from retriever.isolation_filter import IsolationFilter
 from schemas.dataset_io import (
     EvalSample,
@@ -46,7 +47,7 @@ def audit_history(row):
         return
     require(history[0].route == t.image_initial_route, "initial route")
     fallback = None
-    modality = t.output_modality
+    modality = "image" if t.video_final_route == ROUTE else t.output_modality
     for n, entry in enumerate(history, 1):
         has_alt = (
             entry.route == "RETRIEVE_DISPLAY"
@@ -86,7 +87,7 @@ def audit_history(row):
         "best round",
     )
     require(t.internal_critic_passed == (best.action == "PASS"), "critic pass")
-    if modality == "image":
+    if t.output_modality == "image":
         require(t.internal_critic_passed or not row.output.video_path, "unapproved video")
 
 
@@ -121,7 +122,7 @@ def audit(row, sample, mode, exp, kb, texts, media, video_enabled=None, allow_in
     modality = t.output_modality
     if mode == "zero_shot":
         require(not candidates, "zero shot invoked retrieval")
-    if modality == "video":
+    if modality == "video" and t.video_final_route != ROUTE:
         require(o.image_path is None and o.image_source == "none", "video modality emitted image")
         if mode in ("always_generate", "zero_shot"):
             require(
@@ -165,7 +166,7 @@ def audit(row, sample, mode, exp, kb, texts, media, video_enabled=None, allow_in
             require(
                 t.image_initial_route == t.image_final_route == "RETRIEVE_DISPLAY"
                 and o.image_source != "generated"
-                and o.video_source in ("none", "retrieved"),
+                and o.video_source in ("none", "retrieved", "i2v_generated"),
                 "retrieval baseline",
             )
         elif not allow_incomplete:
@@ -183,7 +184,7 @@ def audit(row, sample, mode, exp, kb, texts, media, video_enabled=None, allow_in
             == t.video_final_route,
             "video route",
         )
-        if video_enabled is False:
+        if video_enabled is False and modality == "image":
             require(not o.video_path, "video disabled")
         if video_enabled and (mode == "zero_shot" or t.internal_critic_passed):
             require(o.video_path, "video missing")
@@ -268,9 +269,15 @@ def validate(data, exp, mode, *, allow_incomplete=False):
     else:
         require(rows.keys() == samples.keys(), f"Sample ID mismatch: {rows.keys() ^ samples.keys()}")
     manifest = exp / f"manifest_{mode}.json"
-    enabled = json.loads(manifest.read_text())["config"]["enable_video"] if manifest.exists() else None
+    saved = json.loads(manifest.read_text()) if manifest.exists() else {}
+    enabled = saved.get("config", {}).get("enable_video")
     for key, row in rows.items():
         try:
+            if saved.get("video_pipeline") or (
+                row.routing_telemetry.output_modality == "video"
+                and row.routing_telemetry.video_final_route == ROUTE
+            ):
+                audit_pair(exp, row)
             audit(row, samples[key], mode, exp, kb, texts, media, enabled, allow_incomplete)
         except Exception as exc:
             raise ValueError(f"{mode}/{key}: {exc}") from exc

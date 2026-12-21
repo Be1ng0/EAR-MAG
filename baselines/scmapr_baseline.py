@@ -1,4 +1,4 @@
-"""SCMAPR-Adapted standalone multi-agent video prompt refinement baseline (pure T2V)."""
+"""SCMAPR-Adapted standalone multi-agent video prompt refinement baseline (generated first frame + I2V)."""
 
 from __future__ import annotations
 
@@ -17,8 +17,9 @@ from agents.executor import Written, check_text, mock_text
 from agents.parser import inputs
 from backends.i2v_engine import I2VEngine, check_video
 from backends.llm_vlm import Chat
-from backends.t2i_engine import DEFAULT_NEG
+from backends.t2i_engine import DEFAULT_NEG, T2IEngine
 from config import Config
+from pipeline.image_video import ROUTE, audit_pair, motion_prompt, record_pair, video_manifest
 from schemas.dataset_io import EvalSample, Identity, Nonempty, Strict, read_rows, safe_path, unique
 from schemas.prediction_io import Output, RoutingTelemetry, RuntimeMeta, Trace
 
@@ -113,6 +114,7 @@ def manifest(
     if (data / "batch.json").exists():
         files.append(data / "batch.json")
     record = dict(
+        **video_manifest(cfg, exp, METHOD),
         method=METHOD,
         max_revisions=max_revisions,
         config=cfg.model_dump(exclude={"workers", "sample_retries", "timeout"}),
@@ -178,7 +180,7 @@ def _encode_json(data: dict) -> str:
 
 
 class ScmaprBaselineRunner:
-    """Standalone SCMAPR-Adapted baseline: 5-stage self-correcting T2V prompt refinement."""
+    """Standalone SCMAPR-Adapted baseline: 5-stage self-correcting I2V prompt refinement."""
 
     def __init__(
         self,
@@ -199,8 +201,6 @@ class ScmaprBaselineRunner:
     def _model_name(self, role: str, mock: bool) -> str:
         if mock:
             return "mock-" + role
-        if role == "i2v":
-            return self.cfg.t2v_model or self.cfg.i2v_model
         return getattr(self.cfg, role + "_model")
 
     def _route_scenario(
@@ -224,7 +224,7 @@ class ScmaprBaselineRunner:
             )
         prompt = (
             "You are the Scenario Routing agent in SCMAPR (Self-Correcting Multi-Agent Prompt Refinement) "
-            "for Text-to-Video generation. Classify the complex scenario type of the target video and "
+            "for Image-to-Video generation. Classify the complex scenario type of the target video and "
             "identify key visual/temporal complexity factors.\n"
             f"Preferred scenario_type values: {', '.join(SCENARIO_TYPES)}.\n"
             "Output ONLY JSON matching: "
@@ -254,12 +254,12 @@ class ScmaprBaselineRunner:
             return PolicySynthesisResult(
                 optimization_policies=[
                     "Anchor all visible subjects and objects strictly to the known event facts",
-                    "Limit structure to 1-2 cohesive shots suited for a short 16:9 clip",
+                    "Limit structure to one continuous shot suited for a short 16:9 clip",
                     "Show an explicit subject action and observable state transition instead of static frames",
                     "Avoid overlay text, banners, watermarks, or abstract stance labels",
                 ],
                 scene_plan=(
-                    f"Two cohesive {self.cfg.video_aspect_ratio} shots spanning "
+                    f"One continuous {self.cfg.video_aspect_ratio} shot spanning "
                     f"{self.cfg.video_duration}s: establishing public setting followed by "
                     "a focused medium shot of the core mechanism in action."
                 ),
@@ -269,10 +269,10 @@ class ScmaprBaselineRunner:
                 ),
             )
         prompt = (
-            "You are the Policy Synthesis agent in SCMAPR for Text-to-Video generation.\n"
+            "You are the Policy Synthesis agent in SCMAPR for Image-to-Video generation.\n"
             f"Target video spec: duration={self.cfg.video_duration}s (5-10s), "
             f"aspect_ratio={self.cfg.video_aspect_ratio}, resolution={self.cfg.video_resolution}.\n"
-            "Synthesize concise scenario-specific prompt optimization policies, a 1-2 scene plan, "
+            "Synthesize concise scenario-specific prompt optimization policies, a single-shot scene plan, "
             "and an explicit motion plan describing meaningful subject action or state change "
             "(not a static slideshow or pure camera zoom on a frozen image).\n"
             "Do not invent facts outside the known_facts whitelist.\n"
@@ -308,15 +308,15 @@ class ScmaprBaselineRunner:
             return RefinedVideoPrompt(
                 video_prompt=(
                     f"Documentary-style {self.cfg.video_aspect_ratio} {self.cfg.video_resolution} "
-                    f"{self.cfg.video_duration}-second video in two cohesive scenes: "
-                    f"Shot 1 establishes the everyday public environment from {sample.event_id} "
+                    f"{self.cfg.video_duration}-second continuous shot: "
+                    f"The camera establishes the everyday public environment from {sample.event_id} "
                     "with natural daylight and realistic subjects in motion; "
-                    f"Shot 2 cuts smoothly to a medium tracking shot depicting {direction}, "
+                    f"then tracks the visible subjects depicting {direction}, "
                     "with clear foreground subject action and observable state change. "
                     "Clean cinematography, no text overlays, no slogans, no watermarks."
                 ),
                 negative_prompt=DEFAULT_NEG,
-                scene_count=2,
+                scene_count=1,
                 primary_motion=(
                     "Continuous tracking shot following everyday subjects completing a clear "
                     "physical action and observable state transition."
@@ -326,15 +326,15 @@ class ScmaprBaselineRunner:
             "Target task language is English (en): write strictly in English and NEVER include "
             "any Chinese characters in video_prompt, primary_motion, or on-screen signage."
             if sample.language == "en"
-            else "Write video_prompt and primary_motion in concrete, natural English for the T2V model, "
+            else "Write video_prompt and primary_motion in concrete, natural English for the I2V model, "
             "avoiding illegible text overlays or watermarks."
         )
         prompt = (
             "You are the Policy-Conditioned Prompt Refinement agent in SCMAPR.\n"
-            f"Rewrite the draft video intent into a concrete English Text-to-Video prompt for a "
+            f"Rewrite the draft video intent into a concrete English Image-to-Video prompt for a "
             f"{self.cfg.video_duration}s {self.cfg.video_aspect_ratio} {self.cfg.video_resolution} clip.\n"
             "Strict rules:\n"
-            "1. Keep 1-2 cohesive scenes (scene_count must be 1 or 2).\n"
+            "1. Keep one continuous shot (scene_count must be 1).\n"
             "2. Depict explicit, observable subject action or state change (primary_motion).\n"
             "3. Express the visual perspective aligned with the stance through concrete everyday scenes, "
             "consequences, or contrasts; NEVER use abstract stance words such as "
@@ -342,7 +342,7 @@ class ScmaprBaselineRunner:
             "4. Stay strictly faithful to known_facts; never fabricate figures, dates, or unverified outcomes.\n"
             f"5. {lang_guard}\n"
             "Output ONLY JSON matching: "
-            '{"video_prompt": "...", "negative_prompt": "...", "scene_count": 1 or 2, "primary_motion": "..."}.\n'
+            '{"video_prompt": "...", "negative_prompt": "...", "scene_count": 1, "primary_motion": "..."}.\n'
             + _encode_json(
                 dict(
                     scenario_routing=routing.model_dump(),
@@ -386,12 +386,12 @@ class ScmaprBaselineRunner:
             )
         prompt = (
             "You are the Semantic Verification agent in SCMAPR.\n"
-            "Audit the refined T2V prompt against the event background, known_facts whitelist, "
+            "Audit the refined I2V prompt against the event background, known_facts whitelist, "
             "proposition, target stance, opinion text, and language constraints.\n"
             "Check:\n"
             "1. Event facts preserved without fabrication or contradiction.\n"
             "2. Clear proposition relevance and concrete visual alignment with target stance.\n"
-            "3. Explicit subject action / state change within 1-2 cohesive scenes.\n"
+            "3. Explicit subject action / state change within one continuous shot.\n"
             "4. No forbidden abstract stance terms (supporting/opposing/opinion/protesting) and "
             "no Chinese characters if task language is 'en'.\n"
             "Set passed=true ONLY if there are no material missing_elements and no contradictions.\n"
@@ -438,17 +438,17 @@ class ScmaprBaselineRunner:
         lang_guard = (
             "Target task language is English (en): strictly English only, zero Chinese characters."
             if sample.language == "en"
-            else "Keep video_prompt and primary_motion in concrete English for T2V generation."
+            else "Keep video_prompt and primary_motion in concrete English for I2V generation."
         )
         prompt = (
             f"You are the Conditional Revision agent in SCMAPR (revision round {round_idx}).\n"
             "Fix every missing element and contradiction flagged by the Semantic Verification agent "
-            "while preserving all valid details, 1-2 scene cohesion, explicit subject action/state change, "
+            "while preserving all valid details, single-shot continuity, explicit subject action/state change, "
             "and strict factual grounding.\n"
             "NEVER use abstract stance words (supporting, opposing, opinion, protesting). "
             f"{lang_guard}\n"
             "Output ONLY JSON matching: "
-            '{"video_prompt": "...", "negative_prompt": "...", "scene_count": 1 or 2, "primary_motion": "..."}.\n'
+            '{"video_prompt": "...", "negative_prompt": "...", "scene_count": 1, "primary_motion": "..."}.\n'
             + _encode_json(
                 dict(
                     event_summary=sample.background.summary,
@@ -520,13 +520,24 @@ class ScmaprBaselineRunner:
                         )
                     )
 
-                # Stage 6: Direct T2V video generation.
-                generated = self.i2v.generate_t2v(refined.video_prompt, work / "t2v.mp4")
+                # Stage 6: synthesize the opening still, then animate only that frame.
+                image_prompt = (
+                    "Draw only the opening instant of this shot, before the action begins. "
+                    "One coherent still image, no montage, panels or text. " + refined.video_prompt
+                )
+                base = T2IEngine(self.cfg).generate(image_prompt, work / "base.png", refined.negative_prompt)
+                prompt = motion_prompt(refined.primary_motion)
+                generated = self.i2v.generate(base, work / "i2v.mp4", prompt)
+                dest_image = self.dest / "images" / f"{sample.sample_id}.png"
+                dest_image.parent.mkdir(parents=True, exist_ok=True)
+                base.replace(dest_image)
+                image_path = dest_image.relative_to(self.exp.parent.parent).as_posix()
                 dest_video = self.dest / "videos" / f"{sample.sample_id}.mp4"
                 dest_video.parent.mkdir(parents=True, exist_ok=True)
                 generated.replace(dest_video)
                 video_path = dest_video.relative_to(self.exp.parent.parent).as_posix()
 
+                record_pair(self.exp, METHOD, sample.sample_id, dest_image, dest_video, prompt)
                 # Stage 7: Persist full 5-stage SCMAPR trace.
                 gen_log = dict(
                     sample_id=sample.sample_id,
@@ -545,7 +556,9 @@ class ScmaprBaselineRunner:
                     verification_passed=verification.passed,
                     revision_rounds=revision_rounds,
                     reference_ids=[],
-                    final_route="T2V_DIRECT",
+                    final_route=ROUTE,
+                    image_path=image_path,
+                    image_prompt=image_prompt,
                     video_path=video_path,
                 )
                 save_text(
@@ -559,17 +572,17 @@ class ScmaprBaselineRunner:
                     method=METHOD,
                     output=Output(
                         text=text,
-                        image_path=None,
-                        image_source="none",
+                        image_path=image_path,
+                        image_source="generated",
                         video_path=video_path,
-                        video_source="t2v_generated",
+                        video_source="i2v_generated",
                     ),
                     routing_telemetry=RoutingTelemetry(
                         output_modality="video",
                         image_initial_route="PLAN_GENERATE",
                         image_final_route="PLAN_GENERATE",
-                        video_initial_route="T2V_DIRECT",
-                        video_final_route="T2V_DIRECT",
+                        video_initial_route=ROUTE,
+                        video_final_route=ROUTE,
                         visual_decision="text_only_generate",
                         visual_relation=None,
                         selected_kb_image_id=None,
@@ -585,8 +598,8 @@ class ScmaprBaselineRunner:
                         chosen_aspect=sample.aspect_hint,
                         retrieved_text_ids=[],
                         retrieved_media_ids=[],
-                        image_prompt=None,
-                        video_prompt=refined.video_prompt,
+                        image_prompt=image_prompt,
+                        video_prompt=prompt,
                         video_motion_prompt=refined.primary_motion,
                         critic_history=[],
                         scenario_type=routing.scenario_type,
@@ -623,8 +636,11 @@ def audit_scmapr_adapted(
     samples = unique(read_rows(data / "eval_dataset.jsonl", EvalSample))
     _require(bool(samples), "empty evaluation set")
     manifest_path = exp / f"manifest_{METHOD}.json"
+    single_image = False
     if manifest_path.exists():
-        hashes = json.loads(manifest_path.read_text(encoding="utf8"))["sha256"]
+        saved = json.loads(manifest_path.read_text(encoding="utf8"))
+        single_image = bool(saved.get("video_pipeline"))
+        hashes = saved["sha256"]
         _require(
             hashlib.sha256((data / "eval_dataset.jsonl").read_bytes()).hexdigest()
             == hashes["eval_dataset.jsonl"],
@@ -654,15 +670,18 @@ def audit_scmapr_adapted(
             and not telemetry.reference_media_ids,
             f"{METHOD}/{sid}: pure generation baseline invoked retrieval",
         )
+        if single_image or telemetry.video_final_route == ROUTE:
+            audit_pair(exp, row)
+            _require(row.output.image_source == "generated" and row.trace.image_prompt,
+                     f"{METHOD}/{sid}: missing generated base")
+        else:
+            _require(row.output.image_source == "none" and row.output.video_source == "t2v_generated"
+                     and telemetry.video_initial_route == telemetry.video_final_route == "T2V_DIRECT",
+                     f"{METHOD}/{sid}: invalid legacy route")
         _require(
             telemetry.output_modality == "video"
-            and row.output.image_path is None
-            and row.output.image_source == "none"
-            and row.output.video_source == "t2v_generated"
             and telemetry.image_initial_route == "PLAN_GENERATE"
             and telemetry.image_final_route == "PLAN_GENERATE"
-            and telemetry.video_initial_route == "T2V_DIRECT"
-            and telemetry.video_final_route == "T2V_DIRECT"
             and telemetry.visual_decision == "text_only_generate"
             and telemetry.selected_kb_image_id is None
             and telemetry.selected_kb_video_id is None

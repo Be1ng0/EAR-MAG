@@ -56,7 +56,14 @@ def generate_api(cfg, role, payload):
             if urlsplit(poll)[:2] != urlsplit(url)[:2]:
                 raise ValueError("Cross-origin job poll refused")
             time.sleep(2)
-            response = client.get(poll, headers=headers)
+            for attempt in range(3):
+                try:
+                    response = client.get(poll, headers=headers)
+                    break
+                except httpx.TransportError:
+                    if attempt == 2 or time.monotonic() >= deadline:
+                        raise
+                    time.sleep(2 * (attempt + 1))
         data = body["data"][0] if isinstance(body.get("data"), list) else body
         if data.get("b64_json"):
             return base64.b64decode(data["b64_json"], validate=True)
@@ -64,9 +71,15 @@ def generate_api(cfg, role, payload):
         download = data["url"]
         if urlsplit(download).scheme != "https":
             raise ValueError("Media URL must be HTTPS")
-        r = client.get(download)
-        r.raise_for_status()
-        return r.content
+        for attempt in range(3):
+            try:
+                r = client.get(download)
+                r.raise_for_status()
+                return r.content
+            except httpx.TransportError:
+                if attempt == 2:
+                    raise
+                time.sleep(2 * (attempt + 1))
 
 
 local_lock = Lock()

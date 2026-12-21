@@ -15,6 +15,7 @@ class Config(Strict):
     generation_candidates: Literal[1, 3, 9] = 1
     clip_dir: Nonempty | None = None
     visual_vector_weight: float = Field(default=0.35, ge=0.0, le=1.0)
+    video_image_exp: str | None = Field(default=None, pattern=r"^[\w-][\w.-]{0,100}$", exclude=True)
     video_duration: int = Field(default=5, ge=5, le=10)
     video_resolution: Literal["540p", "720p", "1080p"] = "720p"
     video_aspect_ratio: Literal["16:9", "9:16", "1:1"] = "16:9"

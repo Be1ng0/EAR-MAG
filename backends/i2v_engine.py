@@ -1,8 +1,9 @@
 import subprocess
+import tempfile
 from pathlib import Path
 
 import imageio_ffmpeg
-from PIL import Image
+from PIL import Image, ImageOps
 
 from pipeline.observer import stage
 
@@ -98,7 +99,7 @@ def extract_video_frames(video_path, out_dir, count: int = 3) -> list[Path]:
     return extracted
 
 
-def _mock_dims(aspect_ratio: str, resolution: str) -> tuple[int, int]:
+def _video_dims(aspect_ratio: str, resolution: str) -> tuple[int, int]:
     return _RESOLUTION_DIMS.get((aspect_ratio, resolution), (1280, 720))
 
 
@@ -175,21 +176,33 @@ class I2VEngine:
         path.parent.mkdir(parents=True, exist_ok=True)
         cfg = self.cfg
         dur, aspect, res = self._video_params(duration=duration, resolution=resolution)
+        if not image_path or not Path(image_path).is_file():
+            raise ValueError("I2V requires one readable base image")
+        # Decode AVIF/WebP and EXIF rotation consistently across all backends.
+        # I2V infers aspect ratio from this frame. Keep the archived original untouched.
+        with Image.open(image_path) as original:
+            frame = ImageOps.exif_transpose(original).convert("RGB")
+        if cfg.target_modality == "video":
+            size = _video_dims(aspect, res)
+            frame = ImageOps.pad(frame, size, method=Image.Resampling.LANCZOS, color="black")
         if cfg.mock_media:
-            width, height = _mock_dims(aspect, res) if cfg.target_modality == "video" else (640, 384)
+            width, height = frame.size if cfg.target_modality == "video" else (640, 384)
             mock_dur = dur if cfg.target_modality == "video" else 4
-            self._mock_video_from_image(image_path, path, mock_dur, width, height)
+            with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+                still = Path(tmp) / "frame.png"
+                frame.save(still)
+                self._mock_video_from_image(still, path, mock_dur, width, height)
         elif cfg.i2v_backend == "diffusers":
             from diffusers.utils import export_to_video
 
-            with local_lock, Image.open(image_path) as im:
+            with local_lock:
                 pipe = frozen_pipeline(cfg.i2v_model)
-                frames = pipe(image=im.convert("RGB"), prompt=motion, num_frames=49).frames[0]
-                export_to_video(frames, str(path), fps=12)
+                frames = pipe(image=frame, prompt=motion, num_frames=49).frames[0]
+                export_to_video(frames, str(path), fps=len(frames) / dur)
         else:
             payload = dict(
                 model=cfg.i2v_model,
-                image=image_uri(image_path),
+                image=image_uri(frame, max_side=max(frame.size) if cfg.target_modality == "video" else 1600),
                 prompt=motion,
                 duration=dur,
                 resolution=res,
@@ -230,7 +243,7 @@ class I2VEngine:
             duration=duration, aspect_ratio=aspect_ratio, resolution=resolution
         )
         if cfg.mock_media:
-            width, height = _mock_dims(aspect, res)
+            width, height = _video_dims(aspect, res)
             self._mock_video_from_image(refs[0], path, dur, width, height)
         elif cfg.i2v_backend == "diffusers":
             return self.generate(refs[0], path, prompt, duration=dur, resolution=res)
@@ -268,7 +281,7 @@ class I2VEngine:
             duration=duration, aspect_ratio=aspect_ratio, resolution=resolution
         )
         if cfg.mock_media:
-            width, height = _mock_dims(aspect, res)
+            width, height = _video_dims(aspect, res)
             self._mock_t2v(path, dur, width, height)
         elif cfg.i2v_backend == "diffusers":
             from diffusers.utils import export_to_video

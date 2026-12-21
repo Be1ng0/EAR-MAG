@@ -11,6 +11,7 @@ from tqdm import tqdm
 
 from backends.llm_vlm import ModelJSONError
 from config import ROOT, Config
+from pipeline.image_video import video_manifest
 from pipeline.orchestrator import Pipeline, check_batch
 from schemas.dataset_io import EvalSample, read_rows, safe_path, unique
 from schemas.prediction_io import MODES, PredictionOutput
@@ -42,6 +43,7 @@ def manifest(exp, data, cfg, mode):
         if (data / "icl_examples.json").exists():
             files.append(data / "icl_examples.json")
     record = dict(
+        **video_manifest(cfg, exp, mode),
         config=cfg.model_dump(exclude_unset=True, exclude={"workers", "sample_retries", "timeout"}),
         sha256={f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in files},
     )
@@ -124,6 +126,7 @@ def main():
     common_args(ap)
     ap.add_argument("--config", type=Path, default=ROOT / "configs/base.yaml")
     ap.add_argument("--modality", dest="target_modality", choices=["image", "video"])
+    ap.add_argument("--video_image_exp", help="同方法、同题的图文实验名")
     ap.add_argument("--video_duration", type=int)
     ap.add_argument("--video_resolution", choices=["540p", "720p", "1080p"])
     ap.add_argument("--video_aspect_ratio", choices=["16:9", "9:16", "1:1"])
