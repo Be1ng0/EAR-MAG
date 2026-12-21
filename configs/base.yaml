@@ -29,6 +29,7 @@ embedding_url_env: EAR_EMBEDDING_URL
 embedding_key_env: EAR_EMBEDDING_KEY
 embedding_model: null
 t2i_backend: api
+t2i_size: 1024x512
 i2v_backend: api
 # 配置真实多候选前，另装 requirements-clip.txt 并指定本地权重。
 # generation_candidates: 3

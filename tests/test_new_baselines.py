@@ -94,7 +94,8 @@ def test_openlux_alt_config_and_judge_isolation():
     assert alt.llm_model == "claude-sonnet-4-6"
     assert alt.vlm_critic_model == "gemini-3-flash-preview"
     assert alt.t2i_backend == "images_api"
-    assert alt.t2i_model == "gpt-image-2.5-sunburst"
+    assert alt.t2i_model == "qwen-image-3.0-pro"
+    assert alt.t2i_size == "1024x512"
     assert alt.i2v_backend == "api"
     assert alt.i2v_model == "viduq2-turbo"
 

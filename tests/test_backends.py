@@ -32,8 +32,31 @@ def test_media(tmp_path, monkeypatch):
     monkeypatch.setenv(cfg.i2v_url_env, "https://example.test/video")
     cfg.mock_media = False
     out = T2IEngine(cfg).generate("test", tmp_path / "result.png")
-    assert Image.open(out).size == (640, 384)
+    assert Image.open(out).size == (1024, 512)
     assert I2VEngine(cfg).generate(out, tmp_path / "result.mp4", "pan").is_file()
+
+
+def test_t2i_enforces_1024x512_standard(tmp_path, monkeypatch):
+    cfg = Config.load(mock_media=False)
+    assert cfg.t2i_size == "1024x512"
+    seen_payloads = []
+    # Upstream returns a different aspect ratio (1536x1024); T2IEngine must normalize to 1024x512.
+    upstream_img = tmp_path / "upstream.png"
+    Image.new("RGB", (1536, 1024), "#335577").save(upstream_img, format="PNG")
+
+    def post(self, url, **kw):
+        seen_payloads.append(kw.get("json"))
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", url),
+            json={"data": [{"b64_json": base64.b64encode(upstream_img.read_bytes()).decode()}]},
+        )
+
+    monkeypatch.setattr(httpx.Client, "post", post)
+    monkeypatch.setenv(cfg.t2i_url_env, "https://example.test/image")
+    out = T2IEngine(cfg).generate("city street", tmp_path / "norm.png")
+    assert seen_payloads[0]["size"] == "1024x512"
+    assert Image.open(out).size == (1024, 512)
 
 
 @pytest.mark.parametrize("vision", [False, True])

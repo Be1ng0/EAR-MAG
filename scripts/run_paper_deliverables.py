@@ -22,6 +22,18 @@ from baselines.eaig_baseline import (  # noqa: E402
     audit_eaig_adapted,
     validate_budget,
 )
+from baselines.interleave_thinker_baseline import (  # noqa: E402
+    DEFAULT_MAX_ITERATIONS as IT_DEFAULT_MAX_ITERATIONS,
+)
+from baselines.interleave_thinker_baseline import (  # noqa: E402
+    METHOD as INTERLEAVE_THINKER,
+)
+from baselines.interleave_thinker_baseline import (  # noqa: E402
+    InterleaveThinkerPredictionOutput,
+    audit_interleave_thinker,
+    resolve_ckpt_dir,
+    validate_max_iterations,
+)
 from baselines.llm_i_adapter import METHOD as LLM_I  # noqa: E402
 from baselines.llm_i_adapter import LlmIPredictionOutput, audit_llm_i, load_system_prompt  # noqa: E402
 from baselines.llm_i_adapter import check_batch as check_llm_i_batch  # noqa: E402
@@ -33,6 +45,7 @@ from scripts import (  # noqa: E402
     run_baselines,
     run_batch,
     run_eaig_baseline,
+    run_interleave_thinker,
     run_llm_i,
     validate_outputs,
 )
@@ -42,6 +55,7 @@ SUITES = {
     "baselines": (*run_baselines.BASELINES, LLM_I),
     "all8": (*MODES, *run_baselines.BASELINES, LLM_I),
     "all9": (*MODES, EAIG_ADAPTED, *run_baselines.BASELINES, LLM_I),
+    "all10": (*MODES, EAIG_ADAPTED, INTERLEAVE_THINKER, *run_baselines.BASELINES, LLM_I),
 }
 
 
@@ -59,6 +73,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--generation_candidates", choices=(1, 3, 9), type=int)
     parser.add_argument("--clip_dir")
     parser.add_argument("--eaig_budget", choices=(3, 9), type=int, default=EAIG_DEFAULT_BUDGET)
+    parser.add_argument("--planner_ckpt", type=str)
+    parser.add_argument("--critic_ckpt", type=str)
+    parser.add_argument("--it_max_iterations", type=int, default=IT_DEFAULT_MAX_ITERATIONS)
+    parser.add_argument("--it_device", default="auto")
+    parser.add_argument("--it_offload", choices=("auto", "always", "never"), default="auto")
     parser.add_argument("--hybrid_threshold", type=float, default=run_baselines.DEFAULT_HYBRID_THRESHOLD)
     parser.add_argument("--require-clip", action="store_true")
     parser.add_argument("--system-prompt-file", type=Path)
@@ -74,7 +93,7 @@ def selected_methods(args):
     if args.methods is None:
         return SUITES[args.suite]
     methods = tuple(dict.fromkeys(name.strip() for name in args.methods.split(",")))
-    invalid = [name for name in methods if name not in SUITES["all9"]]
+    invalid = [name for name in methods if name not in SUITES["all10"]]
     if invalid:
         raise ValueError(f"Invalid --methods entries: {', '.join(repr(name) for name in invalid)}")
     return methods
@@ -83,7 +102,7 @@ def selected_methods(args):
 def preflight(args, cfg, methods):
     data = args.data
     for method in methods:
-        if method == EAIG_ADAPTED:
+        if method in (EAIG_ADAPTED, INTERLEAVE_THINKER):
             continue
         check = check_llm_i_batch if method == LLM_I else run_batch.check_batch
         check(data, cfg, method)
@@ -94,9 +113,9 @@ def preflight(args, cfg, methods):
         # EvalSample derives language lazily from the task text.
         _ = sample.language
     kb = data / "internal_media_kb"
-    if any(method not in ("zero_shot", LLM_I, EAIG_ADAPTED) for method in methods):
+    if any(method not in ("zero_shot", LLM_I, EAIG_ADAPTED, INTERLEAVE_THINKER) for method in methods):
         unique(read_rows(kb / "kb_text.jsonl", KBTextItem), "record_id")
-    if any(method not in ("zero_shot", EAIG_ADAPTED) for method in methods):
+    if any(method not in ("zero_shot", EAIG_ADAPTED, INTERLEAVE_THINKER) for method in methods):
         unique(read_rows(kb / "kb_media.jsonl", KBMediaItem), "media_id")
     if EAIG_ADAPTED in methods:
         validate_budget(args.eaig_budget)
@@ -104,6 +123,11 @@ def preflight(args, cfg, methods):
             from backends.clip_local import resolve_clip_dir
 
             resolve_clip_dir(cfg.clip_dir)
+    if INTERLEAVE_THINKER in methods:
+        validate_max_iterations(args.it_max_iterations)
+        if not cfg.mock_llm:
+            resolve_ckpt_dir(args.planner_ckpt, "planner")
+            resolve_ckpt_dir(args.critic_ckpt, "critic")
     if args.require_clip and any(
         method in methods for method in ("newsimages_adapted", "rule_based_hybrid")
     ):
@@ -148,6 +172,18 @@ def run_method(args, cfg, exp, method):
         return run_eaig_baseline.run_eaig_adapted(
             cfg, args.data, exp, limit=args.limit, budget=args.eaig_budget
         )
+    if method == INTERLEAVE_THINKER:
+        return run_interleave_thinker.run_interleave_thinker(
+            cfg,
+            args.data,
+            exp,
+            planner_ckpt=args.planner_ckpt,
+            critic_ckpt=args.critic_ckpt,
+            max_iterations=args.it_max_iterations,
+            device=args.it_device,
+            offload=args.it_offload,
+            limit=args.limit,
+        )
     if method == LLM_I:
         return run_llm_i.run_llm_i(
             cfg,
@@ -170,6 +206,8 @@ def audit_method(data, exp, method, *, allow_incomplete):
         return validate_outputs.validate(data, exp, method, allow_incomplete=allow_incomplete)
     if method == EAIG_ADAPTED:
         return audit_eaig_adapted(data, exp, allow_incomplete=allow_incomplete)
+    if method == INTERLEAVE_THINKER:
+        return audit_interleave_thinker(data, exp, allow_incomplete=allow_incomplete)
     if method == LLM_I:
         return audit_llm_i(data, exp, allow_incomplete=allow_incomplete)
     return run_baselines.audit_baseline(data, exp, method, allow_incomplete=allow_incomplete)
@@ -181,6 +219,8 @@ def summarize_saved_predictions(path, method):
         schema = PredictionOutput
     elif method == EAIG_ADAPTED:
         schema = EaigPredictionOutput
+    elif method == INTERLEAVE_THINKER:
+        schema = InterleaveThinkerPredictionOutput
     elif method == LLM_I:
         schema = LlmIPredictionOutput
     else:

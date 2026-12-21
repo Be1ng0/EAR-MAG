@@ -71,7 +71,8 @@ def test_chat_and_images(live, monkeypatch, tmp_path):
         body = json.loads(req.content)
         seen.append(body["model"])
         if req.url.path == "/v1/images/generations":
-            assert set(body) == {"model", "prompt"}
+            assert set(body) == {"model", "prompt", "size"}
+            assert body["size"] == "1024x512"
             encoded = base64.b64encode(image.read_bytes()).decode()
             return httpx.Response(200, json={"data": [{"b64_json": encoded}]})
         assert req.url.path == "/v1/chat/completions"

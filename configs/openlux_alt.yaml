@@ -14,6 +14,7 @@ generation_candidates: 1
 llm_model: claude-sonnet-4-6
 vlm_critic_model: gemini-3-flash-preview
 t2i_backend: images_api
-t2i_model: gpt-image-2.5-sunburst
+t2i_model: qwen-image-3.0-pro
+t2i_size: 1024x512
 i2v_backend: api
 i2v_model: viduq2-turbo

@@ -28,6 +28,7 @@ from schemas.prediction_io import ImageRoute, Output, RoutingTelemetry, RuntimeM
 METHOD = "llm_i_adapted"
 DEFAULT_SYSTEM_PROMPT = "You are an assistant that creates interleaved text and images."
 IMAGE_MODEL = "gpt-image-2.5-sunburst"
+ALLOWED_IMAGE_MODELS = (IMAGE_MODEL, "qwen-image-3.0-pro")
 JUDGE_MODEL = "gpt-6.1-sol"
 DATASET = Path("eval_dataset.jsonl")
 KB = Path("internal_media_kb")
@@ -311,7 +312,8 @@ class LlmIAdapter:
             type(max_tool_rounds) is int and max_tool_rounds >= 1, "max_tool_rounds must be positive"
         )
         _require(
-            cfg.mock_media or cfg.t2i_model == IMAGE_MODEL, f"B8 image generation requires {IMAGE_MODEL}"
+            cfg.mock_media or cfg.t2i_model in ALLOWED_IMAGE_MODELS,
+            f"B8 image generation requires one of {ALLOWED_IMAGE_MODELS}",
         )
         _require(JUDGE_MODEL not in cfg.llm_model.lower(), "B8 generator model overlaps with the judge")
         if not cfg.mock_llm and client is None and cfg.provider != "openlux":

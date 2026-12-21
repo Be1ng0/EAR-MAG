@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 from typing import Literal
 
@@ -44,7 +45,25 @@ class Config(Strict):
     embedding_key_env: str
     embedding_model: str | None
     t2i_backend: Literal["api", "images_api", "diffusers"]
+    t2i_size: str | None = "1024x512"
     i2v_backend: Literal["api", "diffusers"]
+
+    @field_validator("t2i_size")
+    @classmethod
+    def valid_t2i_size(cls, value):
+        if value is None:
+            return None
+        normalized = str(value).strip().lower().replace("*", "x").replace("×", "x")
+        match = re.fullmatch(r"(\d+)x(\d+)", normalized)
+        if not match or int(match.group(1)) <= 0 or int(match.group(2)) <= 0:
+            raise ValueError("t2i_size must be in '<width>x<height>' format, e.g. '1024x512'")
+        return f"{int(match.group(1))}x{int(match.group(2))}"
+
+    def t2i_dimensions(self) -> tuple[int, int] | None:
+        if not self.t2i_size:
+            return None
+        w, h = self.t2i_size.split("x", 1)
+        return int(w), int(h)
 
     @field_validator("llm_model", "vlm_critic_model", "t2i_model", "i2v_model", "embedding_model")
     @classmethod
